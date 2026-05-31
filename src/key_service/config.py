@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     audit_db: str = "audit.db"
     bind_host: str = "127.0.0.1"  # never default to 0.0.0.0 (no public access)
     bind_port: int = 8081
+    control_socket: str = "key-service.sock"
 
     @field_validator("environment")
     @classmethod
