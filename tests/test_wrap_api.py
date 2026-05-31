@@ -63,3 +63,21 @@ def test_wrap_does_not_log_plaintext(tmp_path, caplog):
     body = _wrap_body()
     client.post("/wrap", json=body)
     assert body["plaintext_file_key"] not in caplog.text
+
+
+def test_unlock_then_wrap(tmp_path):
+    from key_service.crypto_core import create_master_key_file
+    from key_service.admin.control import perform_unlock
+    mk = str(tmp_path / "mk.json")
+    create_master_key_file(mk, passphrase="pw", active_key_version=1)
+
+    app = create_app()
+    from key_service.audit.store import AuditStore
+    app.state.audit_store = AuditStore(str(tmp_path / "audit.db"))
+    app.state.settings.master_key_file = mk
+    client = TestClient(app)
+
+    assert client.post("/wrap", json=_wrap_body()).status_code == 409
+    perform_unlock(app.state, "pw")
+    assert app.state.lock_manager.is_unlocked()
+    assert client.post("/wrap", json=_wrap_body()).status_code == 200

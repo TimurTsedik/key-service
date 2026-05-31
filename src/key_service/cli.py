@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import json as _json
+import socket as _socket
+from typing import cast
+
 import typer
 
 from key_service.crypto_core.masterkey import create_master_key_file
@@ -23,6 +27,34 @@ def init(
     create_master_key_file(master_key_file, passphrase=passphrase,
                            active_key_version=active_key_version)
     typer.echo(f"Master-key file written to {master_key_file}")
+
+
+def _send_control(socket_path: str, payload: dict[str, object]) -> dict[str, object]:
+    c = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+    c.connect(socket_path)
+    try:
+        c.sendall((_json.dumps(payload) + "\n").encode("utf-8"))
+        return cast("dict[str, object]", _json.loads(c.recv(65536).decode("utf-8")))
+    finally:
+        c.close()
+
+
+@cli.command()
+def unlock(control_socket: str = typer.Option(..., help="Path to the control socket")) -> None:
+    """Unlock a running key-service over its private control socket."""
+    passphrase = typer.prompt("Unlock passphrase", hide_input=True)
+    resp = _send_control(control_socket, {"cmd": "unlock", "passphrase": passphrase})
+    if not resp.get("ok"):
+        typer.echo(f"unlock failed: {resp.get('reason')}")
+        raise typer.Exit(code=1)
+    typer.echo(f"lock_state: {resp['lock_state']}")
+
+
+@cli.command()
+def lock(control_socket: str = typer.Option(..., help="Path to the control socket")) -> None:
+    """Emergency-lock a running key-service over its private control socket."""
+    resp = _send_control(control_socket, {"cmd": "lock"})
+    typer.echo(f"lock_state: {resp['lock_state']}")
 
 
 if __name__ == "__main__":
