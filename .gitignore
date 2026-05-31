@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+# never commit secrets or key material
+*.key
+*.master
+.env
+master_key.json
+audit.db
