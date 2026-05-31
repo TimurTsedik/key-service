@@ -1,4 +1,7 @@
 import pytest
+from typer.testing import CliRunner
+
+from key_service.cli import cli
 from key_service.crypto_core.masterkey import (
     create_master_key_file,
     UnlockedMasterKey,
@@ -37,10 +40,6 @@ def test_clear_zeroes_reference(tmp_path):
     mk = unlock_master_key(path, passphrase="pw")
     mk.clear()
     assert mk.key_material == b""  # best-effort: reference dropped
-
-
-from typer.testing import CliRunner
-from key_service.cli import cli
 
 
 def test_cli_init_creates_file(tmp_path):

@@ -54,7 +54,7 @@ class AuditStore:
         ).fetchone()
         return row[0] if row else GENESIS
 
-    def append(self, event: AuditEvent, extra: dict | None = None) -> AuditRecord:
+    def append(self, event: AuditEvent, extra: dict[str, object] | None = None) -> AuditRecord:
         if extra:
             bad = set(extra) & FORBIDDEN
             if bad:
@@ -76,6 +76,7 @@ class AuditStore:
                      event.backend_identity, prev, ehash),
                 )
                 con.commit()
+                assert cur.lastrowid is not None
                 return AuditRecord(id=cur.lastrowid, prev_hash=prev, event_hash=ehash)
             finally:
                 con.close()

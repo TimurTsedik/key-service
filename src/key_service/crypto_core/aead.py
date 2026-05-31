@@ -4,12 +4,22 @@ import base64
 import json
 import os
 from dataclasses import asdict, dataclass
+from typing import TypedDict
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCMSIV
 
 NONCE_LEN = 12
 FILE_KEY_LEN = 32
 ALGORITHM = "AES-256-GCM-SIV"
+
+
+class WrappedBlob(TypedDict):
+    context_schema_version: int
+    key_version: int
+    algorithm: str
+    nonce: str
+    ciphertext: str
+    auth_tag: str
 
 
 @dataclass(frozen=True)
@@ -38,7 +48,7 @@ def new_file_key() -> bytes:
     return os.urandom(FILE_KEY_LEN)
 
 
-def wrap_file_key(master_key: bytes, file_key: bytes, ctx: CryptoContext) -> dict:
+def wrap_file_key(master_key: bytes, file_key: bytes, ctx: CryptoContext) -> WrappedBlob:
     nonce = os.urandom(NONCE_LEN)
     aad = serialize_aad(ctx)
     sealed = AESGCMSIV(master_key).encrypt(nonce, file_key, aad)
@@ -53,7 +63,7 @@ def wrap_file_key(master_key: bytes, file_key: bytes, ctx: CryptoContext) -> dic
     }
 
 
-def unwrap_file_key(master_key: bytes, blob: dict, ctx: CryptoContext) -> bytes:
+def unwrap_file_key(master_key: bytes, blob: dict[str, object], ctx: CryptoContext) -> bytes:
     aad = serialize_aad(ctx)
-    sealed = _b64d(blob["ciphertext"]) + _b64d(blob["auth_tag"])
-    return AESGCMSIV(master_key).decrypt(_b64d(blob["nonce"]), sealed, aad)
+    sealed = _b64d(str(blob["ciphertext"])) + _b64d(str(blob["auth_tag"]))
+    return AESGCMSIV(master_key).decrypt(_b64d(str(blob["nonce"])), sealed, aad)

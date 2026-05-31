@@ -1,5 +1,5 @@
 import pytest
-from key_service.audit.store import AuditStore, AuditWriteError
+from key_service.audit.store import AuditStore
 from key_service.audit.event import AuditEvent
 
 
