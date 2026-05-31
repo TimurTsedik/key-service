@@ -54,8 +54,9 @@ def test_wrap_roundtrips_and_returns_blob(tmp_path):
 
 def test_wrap_writes_audit(tmp_path):
     client, _ = _client_unlocked(tmp_path)
+    before = client.app.state.audit_store.count()
     client.post("/wrap", json=_wrap_body())
-    assert client.app.state.audit_store.verify_chain() is True
+    assert client.app.state.audit_store.count() == before + 1
 
 
 def test_wrap_does_not_log_plaintext(tmp_path, caplog):
