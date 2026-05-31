@@ -1,0 +1,59 @@
+from __future__ import annotations
+
+import base64
+import json
+import os
+from dataclasses import asdict, dataclass
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCMSIV
+
+NONCE_LEN = 12
+FILE_KEY_LEN = 32
+ALGORITHM = "AES-256-GCM-SIV"
+
+
+@dataclass(frozen=True)
+class CryptoContext:
+    environment: str
+    document_id: str
+    key_version: int
+    protection_level: int
+    context_schema_version: int
+
+
+def serialize_aad(ctx: CryptoContext) -> bytes:
+    """Deterministic AAD: sorted-key compact JSON (identical at wrap/unwrap)."""
+    return json.dumps(asdict(ctx), sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _b64e(b: bytes) -> str:
+    return base64.b64encode(b).decode("ascii")
+
+
+def _b64d(s: str) -> bytes:
+    return base64.b64decode(s.encode("ascii"))
+
+
+def new_file_key() -> bytes:
+    return os.urandom(FILE_KEY_LEN)
+
+
+def wrap_file_key(master_key: bytes, file_key: bytes, ctx: CryptoContext) -> dict:
+    nonce = os.urandom(NONCE_LEN)
+    aad = serialize_aad(ctx)
+    sealed = AESGCMSIV(master_key).encrypt(nonce, file_key, aad)
+    ciphertext, tag = sealed[:-16], sealed[-16:]
+    return {
+        "context_schema_version": ctx.context_schema_version,
+        "key_version": ctx.key_version,
+        "algorithm": ALGORITHM,
+        "nonce": _b64e(nonce),
+        "ciphertext": _b64e(ciphertext),
+        "auth_tag": _b64e(tag),
+    }
+
+
+def unwrap_file_key(master_key: bytes, blob: dict, ctx: CryptoContext) -> bytes:
+    aad = serialize_aad(ctx)
+    sealed = _b64d(blob["ciphertext"]) + _b64d(blob["auth_tag"])
+    return AESGCMSIV(master_key).decrypt(_b64d(blob["nonce"]), sealed, aad)
