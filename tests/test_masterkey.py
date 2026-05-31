@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from typer.testing import CliRunner
 
@@ -40,6 +42,30 @@ def test_clear_zeroes_reference(tmp_path):
     mk = unlock_master_key(path, passphrase="pw")
     mk.clear()
     assert mk.key_material == b""  # best-effort: reference dropped
+
+
+def _tamper(path, field, value):
+    with open(path, encoding="utf-8") as f:
+        env = json.load(f)
+    env[field] = value
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(env, f)
+
+
+def test_tampering_active_key_version_fails_unlock(tmp_path):
+    path = str(tmp_path / "mk.json")
+    create_master_key_file(path, passphrase="pw", active_key_version=1)
+    _tamper(path, "active_key_version", 99)
+    with pytest.raises(InvalidPassphrase):
+        unlock_master_key(path, passphrase="pw")
+
+
+def test_tampering_format_version_fails_unlock(tmp_path):
+    path = str(tmp_path / "mk.json")
+    create_master_key_file(path, passphrase="pw", active_key_version=1)
+    _tamper(path, "format_version", 2)
+    with pytest.raises(InvalidPassphrase):
+        unlock_master_key(path, passphrase="pw")
 
 
 def test_cli_init_creates_file(tmp_path):

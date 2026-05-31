@@ -13,7 +13,13 @@ FORMAT_VERSION = 1
 MASTER_KEY_LEN = 32
 KEK_NONCE_LEN = 12
 SALT_LEN = 16
-MASTER_AAD = b"key-service-master-key-v1"
+
+
+def _master_aad(format_version: int, active_key_version: int) -> bytes:
+    """AAD binding the envelope's format_version and active_key_version, so that
+    tampering with either field on disk makes decrypt fail (SR-0002 F3)."""
+    return b"key-service-master-key-v1|fv=%d|akv=%d" % (
+        format_version, active_key_version)
 
 
 class InvalidPassphrase(Exception):
@@ -46,7 +52,8 @@ def create_master_key_file(
     salt = os.urandom(SALT_LEN)
     kek = derive_kek(passphrase, salt, params)
     nonce = os.urandom(KEK_NONCE_LEN)
-    encrypted = AESGCMSIV(kek).encrypt(nonce, master_key, MASTER_AAD)
+    aad = _master_aad(FORMAT_VERSION, active_key_version)
+    encrypted = AESGCMSIV(kek).encrypt(nonce, master_key, aad)
     envelope = {
         "format_version": FORMAT_VERSION,
         "kdf": "argon2id",
@@ -76,9 +83,10 @@ def unlock_master_key(path: str, *, passphrase: str) -> UnlockedMasterKey:
         env = json.load(f)
     params = KdfParams(**env["kdf_params"])
     kek = derive_kek(passphrase, _b64d(env["kdf_salt"]), params)
+    aad = _master_aad(int(env["format_version"]), int(env["active_key_version"]))
     try:
         master_key = AESGCMSIV(kek).decrypt(
-            _b64d(env["kek_nonce"]), _b64d(env["encrypted_master_key"]), MASTER_AAD
+            _b64d(env["kek_nonce"]), _b64d(env["encrypted_master_key"]), aad
         )
     except Exception as exc:
         raise InvalidPassphrase("passphrase did not decrypt master key") from exc
