@@ -110,6 +110,23 @@ def test_wrap_missing_master_key_is_503_not_500(tmp_path):
     assert "wrapped_file_key" not in resp.json()
 
 
+def test_wrap_crypto_error_fails_closed_no_leak(tmp_path, monkeypatch):
+    """A crypto failure -> 503 unavailable with no traceback/secret in body."""
+    client, _ = _client_unlocked(tmp_path)
+
+    def boom(*args, **kwargs):  # noqa: ANN002, ANN003
+        raise RuntimeError("secret-internal-detail")
+
+    monkeypatch.setattr("key_service.api.wrap.wrap_file_key", boom)
+    resp = client.post("/wrap", json=_wrap_body())
+    assert resp.status_code == 503
+    body = resp.json()
+    assert body["reason"] == "unavailable"
+    assert set(body.keys()) == {"request_id", "reason"}
+    assert "secret-internal-detail" not in resp.text
+    assert "Traceback" not in resp.text
+
+
 def test_no_public_unlock_or_lock_route(tmp_path):
     """Unlock/lock are CLI-only; there must be no HTTP route for them."""
     app = create_app()

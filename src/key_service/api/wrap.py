@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Request
@@ -11,6 +12,8 @@ from key_service.audit.event import AuditEvent
 from key_service.audit.store import AuditWriteError
 from key_service.crypto_core import CryptoContext, wrap_file_key
 from key_service.errors import ReasonCode
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -44,7 +47,11 @@ def wrap(req: WrapRequest, request: Request) -> object:
     if len(file_key) != 32:
         return _deny(ReasonCode.MALFORMED_METADATA, req.request_id, status=400)
 
-    blob = wrap_file_key(app.state.master_key, file_key, ctx)
+    try:
+        blob = wrap_file_key(app.state.master_key, file_key, ctx)
+    except Exception:
+        logger.exception("wrap_file_key failed")
+        return _deny(ReasonCode.UNAVAILABLE, req.request_id, status=503)
 
     event = AuditEvent(
         timestamp=now, operation="wrap", decision="allow", reason_code=None,
