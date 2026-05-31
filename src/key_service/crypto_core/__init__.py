@@ -1,6 +1,7 @@
 from key_service.crypto_core.aead import (
     ALGORITHM,
     CryptoContext,
+    gcm_siv_available,
     new_file_key,
     serialize_aad,
     unwrap_file_key,
@@ -16,6 +17,7 @@ from key_service.crypto_core.masterkey import (
 __all__ = [
     "ALGORITHM",
     "CryptoContext",
+    "gcm_siv_available",
     "new_file_key",
     "serialize_aad",
     "wrap_file_key",

@@ -39,6 +39,7 @@ def perform_unlock(app_state: Any, passphrase: str) -> None:
 def perform_lock(app_state: Any) -> None:
     """Drop the master key (best-effort) and emergency-lock the service."""
     app_state.master_key = None
+    app_state.active_key_version = None  # don't keep reporting a version after lock (review M1)
     app_state.lock_manager.lock(changed_by="admin", reason="manual lock",
                                 emergency=True)
     app_state.audit_store.append(AuditEvent(
@@ -71,7 +72,13 @@ def serve_control_socket(app_state: Any, socket_path: str,
             except socket.timeout:
                 continue
             with conn:
-                data = conn.recv(65536).decode("utf-8").strip()
+                buf = b""
+                while b"\n" not in buf and len(buf) < 65536:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    buf += chunk
+                data = buf.decode("utf-8").split("\n", 1)[0].strip()
                 resp = _handle_command(app_state, data)
                 conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
     finally:

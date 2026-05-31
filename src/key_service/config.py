@@ -23,12 +23,8 @@ class Settings(BaseSettings):
         return v
 
 
-def gcm_siv_available() -> bool:
-    """True if the runtime's OpenSSL provides AES-256-GCM-SIV (ADR-0011)."""
-    try:
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCMSIV
+# Re-exported from crypto_core so config (and tests importing it here) keep working,
+# while the actual crypto import stays isolated in crypto_core (ADR-0011, review M4).
+from key_service.crypto_core import gcm_siv_available  # noqa: E402
 
-        AESGCMSIV(b"\x00" * 32)  # construct; raises if unsupported
-        return True
-    except Exception:
-        return False
+__all__ = ["Settings", "gcm_siv_available"]

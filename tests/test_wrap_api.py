@@ -81,3 +81,30 @@ def test_unlock_then_wrap(tmp_path):
     perform_unlock(app.state, "pw")
     assert app.state.lock_manager.is_unlocked()
     assert client.post("/wrap", json=_wrap_body()).status_code == 200
+
+
+def test_wrap_fails_closed_on_audit_write_error(tmp_path):
+    """Audit-write failure must fail closed: 503 unavailable, no blob returned."""
+    from key_service.audit.store import AuditWriteError
+    client, _ = _client_unlocked(tmp_path)
+
+    class FailingStore:
+        def append(self, event):  # noqa: ANN001
+            raise AuditWriteError("disk full")
+
+    client.app.state.audit_store = FailingStore()
+    resp = client.post("/wrap", json=_wrap_body())
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "unavailable"
+    assert "wrapped_file_key" not in resp.json()
+
+
+def test_no_public_unlock_or_lock_route(tmp_path):
+    """Unlock/lock are CLI-only; there must be no HTTP route for them."""
+    app = create_app()
+    from key_service.audit.store import AuditStore
+    app.state.audit_store = AuditStore(str(tmp_path / "audit.db"))
+    client = TestClient(app)
+    assert client.post("/unlock", json={"passphrase": "pw"}).status_code == 404
+    assert client.post("/lock").status_code == 404
+    assert client.post("/admin/unlock", json={"passphrase": "pw"}).status_code == 404

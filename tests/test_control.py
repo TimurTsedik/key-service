@@ -95,3 +95,29 @@ def test_socket_unlock_roundtrip(tmp_path):
     finally:
         stop.set()
         t.join(timeout=2)
+
+
+def test_socket_wrong_passphrase_returns_safe_reason(tmp_path):
+    mk = str(tmp_path / "mk.json")
+    create_master_key_file(mk, passphrase="right", active_key_version=1)
+    st = FakeState(mk, _audit(tmp_path))
+    sock_path = str(tmp_path / "ctl.sock")
+    stop = threading.Event()
+    t = threading.Thread(target=serve_control_socket, args=(st, sock_path, stop))
+    t.start()
+    try:
+        while not os.path.exists(sock_path):
+            time.sleep(0.01)
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        c.connect(sock_path)
+        c.sendall((json.dumps({"cmd": "unlock", "passphrase": "wrong"}) + "\n").encode())
+        resp = json.loads(c.recv(65536).decode())
+        c.close()
+        assert resp["ok"] is False
+        assert resp["reason"] == "backend_auth_failed"
+        # state must remain locked, no key loaded
+        assert st.master_key is None
+        assert st.lock_manager.state is LockState.LOCKED
+    finally:
+        stop.set()
+        t.join(timeout=2)

@@ -62,9 +62,12 @@ def create_master_key_file(
         "active_key_version": active_key_version,
     }
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    # create the temp file 0600 *before* writing, so the encrypted envelope is
+    # never briefly world-readable (review H1)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(envelope, f)
-    os.chmod(tmp, 0o600)
+    os.chmod(tmp, 0o600)  # belt-and-suspenders vs. umask
     os.replace(tmp, path)
 
 

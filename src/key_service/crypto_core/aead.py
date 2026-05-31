@@ -36,6 +36,18 @@ def serialize_aad(ctx: CryptoContext) -> bytes:
     return json.dumps(asdict(ctx), sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
+def gcm_siv_available() -> bool:
+    """True if the runtime's OpenSSL provides AES-256-GCM-SIV (ADR-0011).
+
+    Lives in crypto_core so no other module imports the crypto library directly.
+    """
+    try:
+        AESGCMSIV(b"\x00" * 32)  # construct; raises if unsupported
+        return True
+    except Exception:
+        return False
+
+
 def _b64e(b: bytes) -> str:
     return base64.b64encode(b).decode("ascii")
 
