@@ -44,6 +44,24 @@ class AuditStore:
                     prev_hash TEXT NOT NULL, event_hash TEXT NOT NULL
                 )"""
             )
+            # Head checkpoint (single row id=0): the expected event count and the
+            # hash of the last event. Updated in the SAME transaction as each
+            # append, so deleting/truncating events without updating the head is
+            # detectable by verify_chain (SR-0002 Finding 2). NOTE: this is a
+            # same-DB tamper-evidence raise-the-bar, not a cryptographic guarantee
+            # against an attacker who can rewrite the whole DB; full protection
+            # needs an external/append-only offload (tracked for a later milestone).
+            con.execute(
+                """CREATE TABLE IF NOT EXISTS audit_head (
+                    id INTEGER PRIMARY KEY CHECK (id = 0),
+                    count INTEGER NOT NULL,
+                    last_hash TEXT NOT NULL
+                )"""
+            )
+            con.execute(
+                "INSERT OR IGNORE INTO audit_head (id, count, last_hash) VALUES (0, 0, ?)",
+                (GENESIS,),
+            )
             con.commit()
         finally:
             con.close()
@@ -75,6 +93,11 @@ class AuditStore:
                      event.key_version, event.grant_jti, event.grant_issuer,
                      event.backend_identity, prev, ehash),
                 )
+                # advance the head checkpoint in the same transaction
+                con.execute(
+                    "UPDATE audit_head SET count = count + 1, last_hash = ? WHERE id = 0",
+                    (ehash,),
+                )
                 con.commit()
                 assert cur.lastrowid is not None
                 return AuditRecord(id=cur.lastrowid, prev_hash=prev, event_hash=ehash)
@@ -92,6 +115,9 @@ class AuditStore:
                           backend_identity, prev_hash, event_hash
                    FROM audit_events ORDER BY id ASC"""
             ).fetchall()
+            head = con.execute(
+                "SELECT count, last_hash FROM audit_head WHERE id = 0"
+            ).fetchone()
         finally:
             con.close()
         prev = GENESIS
@@ -107,4 +133,13 @@ class AuditStore:
             if ev.event_hash(prev) != stored_hash:
                 return False
             prev = stored_hash
+        # head checkpoint must match the actual tail — detects truncation / silent
+        # row deletion / appends that bypassed append() (SR-0002 Finding 2)
+        if head is None:
+            return False
+        expected_count, expected_last = head
+        if expected_count != len(rows):
+            return False
+        if expected_last != prev:
+            return False
         return True

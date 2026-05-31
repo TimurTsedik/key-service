@@ -97,6 +97,78 @@ def test_socket_unlock_roundtrip(tmp_path):
         t.join(timeout=2)
 
 
+def test_unlock_fails_closed_on_audit_error(tmp_path):
+    """SR-0002 Finding 1: a failing audit store must NOT leave the service unlocked."""
+    from key_service.audit.store import AuditWriteError
+    mk = str(tmp_path / "mk.json")
+    create_master_key_file(mk, passphrase="pw", active_key_version=1)
+    st = FakeState(mk, _audit(tmp_path))
+
+    class FailingStore:
+        def append(self, event):  # noqa: ANN001
+            raise AuditWriteError("disk full")
+
+    st.audit_store = FailingStore()
+    with pytest.raises(ControlError):
+        perform_unlock(st, "pw")
+    # the unlock must NOT have taken effect
+    assert st.lock_manager.state is LockState.LOCKED
+    assert st.master_key is None
+    assert st.active_key_version is None
+
+
+def test_lock_stays_locked_even_if_audit_fails(tmp_path):
+    """Lock must end locked + key dropped even when the audit write fails."""
+    from key_service.audit.store import AuditWriteError
+    mk = str(tmp_path / "mk.json")
+    create_master_key_file(mk, passphrase="pw", active_key_version=1)
+    st = FakeState(mk, _audit(tmp_path))
+    perform_unlock(st, "pw")
+    assert st.lock_manager.state is LockState.UNLOCKED
+
+    class FailingStore:
+        def append(self, event):  # noqa: ANN001
+            raise AuditWriteError("disk full")
+
+    st.audit_store = FailingStore()
+    with pytest.raises(ControlError):
+        perform_lock(st)
+    assert st.master_key is None
+    assert st.lock_manager.state is LockState.EMERGENCY_LOCKED
+
+
+def test_socket_survives_malformed_payload(tmp_path):
+    """SR-0002 Finding 4: a malformed request must not kill the accept loop."""
+    mk = str(tmp_path / "mk.json")
+    create_master_key_file(mk, passphrase="pw", active_key_version=1)
+    st = FakeState(mk, _audit(tmp_path))
+    sock_path = str(tmp_path / "ctl.sock")
+    stop = threading.Event()
+    t = threading.Thread(target=serve_control_socket, args=(st, sock_path, stop))
+    t.start()
+    try:
+        while not os.path.exists(sock_path):
+            time.sleep(0.01)
+        # send garbage first
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        c.connect(sock_path)
+        c.sendall(b"not json at all\n")
+        bad = json.loads(c.recv(65536).decode())
+        c.close()
+        assert bad["ok"] is False
+        assert bad["reason"] == "malformed_metadata"
+        # loop must still be alive: a valid unlock now succeeds
+        c2 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        c2.connect(sock_path)
+        c2.sendall((json.dumps({"cmd": "unlock", "passphrase": "pw"}) + "\n").encode())
+        ok = json.loads(c2.recv(65536).decode())
+        c2.close()
+        assert ok["ok"] is True
+    finally:
+        stop.set()
+        t.join(timeout=2)
+
+
 def test_socket_wrong_passphrase_returns_safe_reason(tmp_path):
     mk = str(tmp_path / "mk.json")
     create_master_key_file(mk, passphrase="right", active_key_version=1)

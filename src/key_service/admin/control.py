@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from key_service.audit.event import AuditEvent
+from key_service.audit.store import AuditWriteError
 from key_service.crypto_core import InvalidPassphrase, unlock_master_key
 
 
@@ -20,33 +21,50 @@ def _now() -> str:
 
 
 def perform_unlock(app_state: Any, passphrase: str) -> None:
-    """Load the master key into memory. Raises ControlError on bad passphrase."""
+    """Load the master key into memory.
+
+    Audit-first and fail-closed (SR-0002 Finding 1): the unlock is recorded
+    BEFORE any state is mutated, so an unauditable unlock never takes effect.
+    Raises ControlError on bad passphrase or if the unlock cannot be audited.
+    """
     try:
         mk = unlock_master_key(app_state.settings.master_key_file,
                                passphrase=passphrase)
     except (InvalidPassphrase, FileNotFoundError) as exc:
         raise ControlError("unlock failed") from exc
+    # record the decision first; if it cannot be recorded, the unlock does not happen
+    try:
+        app_state.audit_store.append(AuditEvent(
+            timestamp=_now(), operation="unlock", decision="allow", reason_code=None,
+            request_id=None, document_id=None, key_version=mk.active_key_version,
+            grant_jti=None, grant_issuer=None, backend_identity="admin",
+        ))
+    except AuditWriteError as exc:
+        raise ControlError("unlock not auditable") from exc
     app_state.master_key = mk.key_material
     app_state.active_key_version = mk.active_key_version
     app_state.lock_manager.unlock(changed_by="admin", reason="manual unlock")
-    app_state.audit_store.append(AuditEvent(
-        timestamp=_now(), operation="unlock", decision="allow", reason_code=None,
-        request_id=None, document_id=None, key_version=mk.active_key_version,
-        grant_jti=None, grant_issuer=None, backend_identity="admin",
-    ))
 
 
 def perform_lock(app_state: Any) -> None:
-    """Drop the master key (best-effort) and emergency-lock the service."""
+    """Drop the master key (best-effort) and emergency-lock the service.
+
+    Lock mutates first (fail-safe direction: dropping the key can never be
+    harmful even if the audit write then fails), then audits. An audit failure
+    is surfaced as ControlError but the service is already safely locked.
+    """
     app_state.master_key = None
-    app_state.active_key_version = None  # don't keep reporting a version after lock (review M1)
+    app_state.active_key_version = None  # don't keep reporting a version after lock
     app_state.lock_manager.lock(changed_by="admin", reason="manual lock",
                                 emergency=True)
-    app_state.audit_store.append(AuditEvent(
-        timestamp=_now(), operation="lock", decision="allow", reason_code=None,
-        request_id=None, document_id=None, key_version=None,
-        grant_jti=None, grant_issuer=None, backend_identity="admin",
-    ))
+    try:
+        app_state.audit_store.append(AuditEvent(
+            timestamp=_now(), operation="lock", decision="allow", reason_code=None,
+            request_id=None, document_id=None, key_version=None,
+            grant_jti=None, grant_issuer=None, backend_identity="admin",
+        ))
+    except AuditWriteError as exc:
+        raise ControlError("lock not auditable") from exc
 
 
 def serve_control_socket(app_state: Any, socket_path: str,
@@ -71,16 +89,20 @@ def serve_control_socket(app_state: Any, socket_path: str,
                 conn, _ = srv.accept()
             except socket.timeout:
                 continue
-            with conn:
-                buf = b""
-                while b"\n" not in buf and len(buf) < 65536:
-                    chunk = conn.recv(4096)
-                    if not chunk:
-                        break
-                    buf += chunk
-                data = buf.decode("utf-8").split("\n", 1)[0].strip()
-                resp = _handle_command(app_state, data)
-                conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
+            # one bad/oversized/erroring request must never kill the accept loop
+            try:
+                with conn:
+                    buf = b""
+                    while b"\n" not in buf and len(buf) < 65536:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            break
+                        buf += chunk
+                    data = buf.decode("utf-8", "replace").split("\n", 1)[0].strip()
+                    resp = _handle_command(app_state, data)
+                    conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
+            except OSError:
+                continue
     finally:
         srv.close()
         if os.path.exists(socket_path):
@@ -96,10 +118,17 @@ def _handle_command(app_state: Any, line: str) -> dict[str, object]:
     if cmd == "unlock":
         try:
             perform_unlock(app_state, msg.get("passphrase", ""))
-        except ControlError:
-            return {"ok": False, "reason": "backend_auth_failed"}
+        except ControlError as exc:
+            # distinguish bad passphrase from audit-unavailable without leaking detail
+            reason = "unavailable" if "auditable" in str(exc) else "backend_auth_failed"
+            return {"ok": False, "reason": reason}
         return {"ok": True, "lock_state": app_state.lock_manager.state.value}
     if cmd == "lock":
-        perform_lock(app_state)
+        try:
+            perform_lock(app_state)
+        except ControlError:
+            # service is already locked; report the audit problem
+            return {"ok": False, "reason": "unavailable",
+                    "lock_state": app_state.lock_manager.state.value}
         return {"ok": True, "lock_state": app_state.lock_manager.state.value}
     return {"ok": False, "reason": "denied"}
