@@ -28,6 +28,9 @@ def wrap(req: WrapRequest, request: Request) -> object:
     if not app.state.lock_manager.is_unlocked():
         return _deny(ReasonCode.LOCKED, req.request_id, status=409)
 
+    if app.state.master_key is None:
+        return _deny(ReasonCode.UNAVAILABLE, req.request_id, status=503)
+
     cc = req.crypto_context
     ctx = CryptoContext(
         environment=cc.environment, document_id=cc.document_id,

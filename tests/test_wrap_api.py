@@ -100,6 +100,16 @@ def test_wrap_fails_closed_on_audit_write_error(tmp_path):
     assert "wrapped_file_key" not in resp.json()
 
 
+def test_wrap_missing_master_key_is_503_not_500(tmp_path):
+    """Unlocked but master_key is None -> 503 unavailable, never a 500."""
+    client, _ = _client_unlocked(tmp_path)
+    client.app.state.master_key = None
+    resp = client.post("/wrap", json=_wrap_body())
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "unavailable"
+    assert "wrapped_file_key" not in resp.json()
+
+
 def test_no_public_unlock_or_lock_route(tmp_path):
     """Unlock/lock are CLI-only; there must be no HTTP route for them."""
     app = create_app()
