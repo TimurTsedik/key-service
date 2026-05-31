@@ -1,0 +1,65 @@
+import base64
+import os
+from fastapi.testclient import TestClient
+
+from key_service.api.app import create_app
+from key_service.crypto_core import unwrap_file_key, CryptoContext
+
+
+def _client_unlocked(tmp_path):
+    master = os.urandom(32)
+    app = create_app()
+    app.state.audit_db_path = str(tmp_path / "audit.db")
+    from key_service.audit.store import AuditStore
+    app.state.audit_store = AuditStore(app.state.audit_db_path)
+    app.state.lock_manager.unlock(changed_by="test", reason="test")
+    app.state.master_key = master
+    app.state.active_key_version = 1
+    return TestClient(app), master
+
+
+def _wrap_body(doc="doc-1"):
+    return {
+        "request_id": "req-7f3a",
+        "plaintext_file_key": base64.b64encode(os.urandom(32)).decode(),
+        "crypto_context": {
+            "environment": "test", "document_id": doc, "key_version": 1,
+            "protection_level": 1, "context_schema_version": 2,
+        },
+    }
+
+
+def test_wrap_when_locked_is_refused(tmp_path):
+    app = create_app()
+    from key_service.audit.store import AuditStore
+    app.state.audit_store = AuditStore(str(tmp_path / "audit.db"))
+    client = TestClient(app)
+    resp = client.post("/wrap", json=_wrap_body())
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "locked"
+
+
+def test_wrap_roundtrips_and_returns_blob(tmp_path):
+    client, master = _client_unlocked(tmp_path)
+    body = _wrap_body()
+    resp = client.post("/wrap", json=body)
+    assert resp.status_code == 200
+    blob = resp.json()["wrapped_file_key"]
+    assert blob["algorithm"] == "AES-256-GCM-SIV"
+    ctx = CryptoContext(environment="test", document_id="doc-1", key_version=1,
+                        protection_level=1, context_schema_version=2)
+    fk = base64.b64decode(body["plaintext_file_key"])
+    assert unwrap_file_key(master, blob, ctx) == fk
+
+
+def test_wrap_writes_audit(tmp_path):
+    client, _ = _client_unlocked(tmp_path)
+    client.post("/wrap", json=_wrap_body())
+    assert client.app.state.audit_store.verify_chain() is True
+
+
+def test_wrap_does_not_log_plaintext(tmp_path, caplog):
+    client, _ = _client_unlocked(tmp_path)
+    body = _wrap_body()
+    client.post("/wrap", json=body)
+    assert body["plaintext_file_key"] not in caplog.text
