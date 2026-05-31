@@ -17,5 +17,6 @@ def health(request: Request) -> HealthResponse:
         lock_state=mgr.state.value,
         active_key_version=active_version,
         audit_store="ok",
+        aead_ok=request.app.state.gcm_siv,
         build=BuildInfo(version=__version__, commit="dev"),
     )

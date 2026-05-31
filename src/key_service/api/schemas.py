@@ -11,6 +11,7 @@ class HealthResponse(BaseModel):
     lock_state: str
     active_key_version: int | None
     audit_store: str
+    aead_ok: bool
     build: BuildInfo
 
 

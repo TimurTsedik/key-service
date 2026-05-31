@@ -13,6 +13,17 @@ def test_health_reports_locked_at_startup():
     assert "build" in body and "version" in body["build"]
 
 
+def test_health_reports_aead_ok():
+    client = TestClient(create_app())
+    body = client.get("/health").json()
+    assert body["aead_ok"] is True
+
+
+def test_verify_runtime_does_not_raise_on_supported_runtime():
+    from key_service.api.app import verify_runtime
+    verify_runtime()  # this runtime supports AES-256-GCM-SIV
+
+
 def test_health_exposes_no_secrets():
     client = TestClient(create_app())
     body = client.get("/health").json()
