@@ -17,6 +17,8 @@ from key_service.crypto_core.masterkey import (
     InvalidPassphrase,
     UnlockedMasterKey,
     create_master_key_file,
+    rewrap_file_key,
+    rotate_master_key_file,
     unlock_master_key,
 )
 
@@ -32,6 +34,8 @@ __all__ = [
     "InvalidPassphrase",
     "UnlockedMasterKey",
     "create_master_key_file",
+    "rewrap_file_key",
+    "rotate_master_key_file",
     "unlock_master_key",
     "generate_keypair",
     "sign_ed25519",
