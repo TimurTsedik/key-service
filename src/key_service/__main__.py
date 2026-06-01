@@ -17,7 +17,7 @@ def main() -> None:
     app = create_app(settings)
 
     try:
-        verify_runtime()
+        verify_runtime(settings)
     except RuntimeError as exc:
         print(f"fatal: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc

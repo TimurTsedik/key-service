@@ -21,7 +21,8 @@ def test_health_reports_aead_ok():
 
 def test_verify_runtime_does_not_raise_on_supported_runtime():
     from key_service.api.app import verify_runtime
-    verify_runtime()  # this runtime supports AES-256-GCM-SIV
+    from key_service.config import Settings
+    verify_runtime(Settings())  # supported runtime; dev env, transport auth optional
 
 
 def test_health_exposes_no_secrets():
