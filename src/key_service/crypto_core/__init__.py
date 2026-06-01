@@ -7,6 +7,11 @@ from key_service.crypto_core.aead import (
     unwrap_file_key,
     wrap_file_key,
 )
+from key_service.crypto_core.grant_sig import (
+    generate_keypair,
+    sign_ed25519,
+    verify_ed25519,
+)
 from key_service.crypto_core.masterkey import (
     InvalidPassphrase,
     UnlockedMasterKey,
@@ -26,4 +31,7 @@ __all__ = [
     "UnlockedMasterKey",
     "create_master_key_file",
     "unlock_master_key",
+    "generate_keypair",
+    "sign_ed25519",
+    "verify_ed25519",
 ]
