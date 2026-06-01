@@ -129,6 +129,11 @@ rejected). Secrets should come from a file or the environment, never source.
 Backend-only (loopback / private network + service token). Three routes; `unlock` /
 `lock` are **not** HTTP — they are CLI-only over the control socket.
 
+> **Integrating a backend?** See [`INTEGRATION.md`](INTEGRATION.md) for the full
+> consumer guide (what to send, the grant recipe, error handling) and
+> [`examples/backend_client.py`](examples/backend_client.py) for a runnable reference
+> client (`mint_grant` / `wrap_key` / `unwrap_key`).
+
 ### `GET /health`
 Returns lock state, active key version, audit-store health, AEAD availability, and
 safe build metadata. Never returns secrets.
