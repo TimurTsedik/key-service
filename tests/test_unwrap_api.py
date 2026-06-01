@@ -23,7 +23,8 @@ def _app(tmp_path, settings=None):
     app = create_app(settings or _settings())
     app.state.audit_store = AuditStore(str(tmp_path / "audit.db"))
     app.state.lock_manager.unlock(changed_by="test", reason="test")
-    app.state.master_key = os.urandom(32)
+    mk = os.urandom(32)
+    app.state.master_keys = {1: mk}
     app.state.active_key_version = 1
     return app
 
@@ -37,7 +38,7 @@ def _wrapped_for(app, doc="doc-1", kv=1, pl=1):
     ctx = CryptoContext(environment="test", document_id=doc, key_version=kv,
                         protection_level=pl, context_schema_version=2)
     fk = os.urandom(32)
-    blob = wrap_file_key(app.state.master_key, fk, ctx)
+    blob = wrap_file_key(app.state.master_keys[kv], fk, ctx)
     return blob, fk
 
 
@@ -166,6 +167,8 @@ def test_unwrap_document_mismatch_is_context_mismatch(tmp_path, monkeypatch):
 
 
 def test_unwrap_unsupported_key_version_is_denied(tmp_path, monkeypatch):
+    # C3: unknown key versions collapse to context_mismatch (not unsupported_key_version)
+    # to avoid leaking which versions exist.
     app = _app(tmp_path)
     _patch_now(app, monkeypatch)
     blob, _ = _wrapped_for(app, kv=1)
@@ -173,8 +176,8 @@ def test_unwrap_unsupported_key_version_is_denied(tmp_path, monkeypatch):
     body = _body(app, grant=_grant(_claims(document_id="doc-1")),
                  ctx=_ctx_dict(kv=2), blob=blob)
     resp = client.post("/unwrap", json=body)
-    assert resp.status_code == 409
-    assert resp.json()["reason"] == "unsupported_key_version"
+    assert resp.status_code == 403
+    assert resp.json()["reason"] == "context_mismatch"
 
 
 def test_unwrap_tampered_blob_is_context_mismatch(tmp_path, monkeypatch):
@@ -352,7 +355,7 @@ def test_unwrap_auto_emergency_locks_when_threshold_exceeded(tmp_path, monkeypat
     r = client.post("/unwrap", json=_body(app, grant=_grant(_claims(jti="j-2")), blob=blob))
     assert r.status_code in (409, 429)
     assert app.state.lock_manager.state.value == "emergency_locked"
-    assert app.state.master_key is None
+    assert not app.state.master_keys
     r = client.post("/unwrap", json=_body(app, grant=_grant(_claims(jti="j-3")), blob=blob))
     assert r.status_code == 409
     assert r.json()["reason"] == "locked"
@@ -368,7 +371,7 @@ def test_unwrap_autolock_disabled_does_not_lock(tmp_path, monkeypatch):
     for i in range(3):
         client.post("/unwrap", json=_body(app, grant=_grant(_claims(jti=f"j-{i}")), blob=blob))
     assert app.state.lock_manager.state.value == "unlocked"
-    assert app.state.master_key is not None
+    assert app.state.master_keys
 
 
 def test_auto_emergency_lock_emits_sentry_alarm(tmp_path, monkeypatch):
@@ -385,3 +388,27 @@ def test_auto_emergency_lock_emits_sentry_alarm(tmp_path, monkeypatch):
     assert app.state.lock_manager.state.value == "emergency_locked"
     assert len(calls) == 1
     assert "auto_emergency_lock" in calls[0]
+
+
+def test_unwrap_retained_old_version_succeeds(tmp_path, monkeypatch):
+    app = _app(tmp_path)
+    old = app.state.master_keys[1]
+    app.state.master_keys = {1: old, 2: os.urandom(32)}  # simulate a rotation
+    app.state.active_key_version = 2
+    _patch_now(app, monkeypatch)
+    blob, fk = _wrapped_for(app, doc="doc-1", kv=1)   # wrapped under retained v1
+    client = TestClient(app)
+    resp = client.post("/unwrap", json=_body(app, ctx=_ctx_dict(doc="doc-1", kv=1), blob=blob))
+    assert resp.status_code == 200, resp.text
+    assert base64.b64decode(resp.json()["plaintext_file_key"]) == fk
+
+
+def test_unwrap_unknown_key_version_is_context_mismatch(tmp_path, monkeypatch):
+    app = _app(tmp_path)  # only version 1
+    _patch_now(app, monkeypatch)
+    blob, _ = _wrapped_for(app, doc="doc-1", kv=1)
+    client = TestClient(app)
+    resp = client.post("/unwrap", json=_body(app, grant=_grant(_claims(document_id="doc-1")),
+                                              ctx=_ctx_dict(doc="doc-1", kv=9), blob=blob))
+    assert resp.status_code == 403
+    assert resp.json()["reason"] == "context_mismatch"

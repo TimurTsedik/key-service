@@ -13,7 +13,7 @@ def _client_unlocked(tmp_path):
     from key_service.audit.store import AuditStore
     app.state.audit_store = AuditStore(app.state.audit_db_path)
     app.state.lock_manager.unlock(changed_by="test", reason="test")
-    app.state.master_key = master
+    app.state.master_keys = {1: master}
     app.state.active_key_version = 1
     return TestClient(app), master
 
@@ -140,13 +140,22 @@ def test_wrap_fails_closed_on_audit_write_error(tmp_path):
 
 
 def test_wrap_missing_master_key_is_503_not_500(tmp_path):
-    """Unlocked but master_key is None -> 503 unavailable, never a 500."""
+    """Unlocked but master_keys is empty -> 503 unavailable, never a 500."""
     client, _ = _client_unlocked(tmp_path)
-    client.app.state.master_key = None
+    client.app.state.master_keys = {}
     resp = client.post("/wrap", json=_wrap_body())
     assert resp.status_code == 503
     assert resp.json()["reason"] == "unavailable"
     assert "wrapped_file_key" not in resp.json()
+
+
+def test_wrap_rejects_non_active_key_version(tmp_path):
+    client, _ = _client_unlocked(tmp_path)
+    body = _wrap_body()
+    body["crypto_context"]["key_version"] = 2  # active is 1
+    resp = client.post("/wrap", json=body)
+    assert resp.status_code == 400
+    assert resp.json()["reason"] == "malformed_metadata"
 
 
 def test_wrap_crypto_error_fails_closed_no_leak(tmp_path, monkeypatch):

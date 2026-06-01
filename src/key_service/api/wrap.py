@@ -48,10 +48,15 @@ def wrap(req: WrapRequest, request: Request) -> object:
     if not app.state.lock_manager.is_unlocked():
         return _deny(app, ReasonCode.LOCKED, req.request_id, status=409)
 
-    if app.state.master_key is None:
+    active = app.state.active_key_version
+    if active is None or active not in app.state.master_keys:
         return _deny(app, ReasonCode.UNAVAILABLE, req.request_id, status=503)
 
     cc = req.crypto_context
+    if cc.key_version != active:
+        return _deny(app, ReasonCode.MALFORMED_METADATA, req.request_id, status=400,
+                     document_id=cc.document_id)
+
     ctx = CryptoContext(
         environment=cc.environment, document_id=cc.document_id,
         key_version=cc.key_version, protection_level=cc.protection_level,
@@ -67,7 +72,7 @@ def wrap(req: WrapRequest, request: Request) -> object:
                      document_id=cc.document_id)
 
     try:
-        blob = wrap_file_key(app.state.master_key, file_key, ctx)
+        blob = wrap_file_key(app.state.master_keys[active], file_key, ctx)
     except Exception:
         logger.exception("wrap_file_key failed")
         return _deny(app, ReasonCode.UNAVAILABLE, req.request_id, status=503,

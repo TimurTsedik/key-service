@@ -45,7 +45,7 @@ def _auto_emergency_lock(app: object, request_id: str) -> None:
     Called when the global emergency threshold is crossed — a self-defense
     fail-safe (Rate_Limiting_Model / State_Machine). Never raises: the lock is the
     safe action even if the audit write fails."""
-    app.state.master_key = None                  # type: ignore[attr-defined]
+    app.state.master_keys = {}                   # type: ignore[attr-defined]
     app.state.active_key_version = None          # type: ignore[attr-defined]
     app.state.lock_manager.lock(                 # type: ignore[attr-defined]
         changed_by="auto-emergency",
@@ -113,7 +113,7 @@ def unwrap(req: UnwrapRequest, request: Request) -> object:
             return _deny(app, ReasonCode.BACKEND_AUTH_FAILED, req.request_id)
     backend_identity = "service-token" if token is not None else "anonymous"
 
-    if app.state.master_key is None:
+    if not app.state.master_keys:
         return _deny(app, ReasonCode.UNAVAILABLE, req.request_id,
                      backend_identity=backend_identity)
 
@@ -165,10 +165,12 @@ def unwrap(req: UnwrapRequest, request: Request) -> object:
         return _deny(app, ReasonCode.RATE_LIMITED, req.request_id,
                      document_id=cc.document_id, **audit_ids)
 
-    # check 9: key_version + protection_level supported. Single-version slice;
-    # multi-version lookup is TASK-0012 (deferred).
-    if cc.key_version != app.state.active_key_version:
-        return _deny(app, ReasonCode.UNSUPPORTED_KEY_VERSION, req.request_id,
+    # check 9: look up the key version in the retained map. Unknown versions collapse
+    # to context_mismatch (C3: do not reveal which versions exist).
+    master_key = app.state.master_keys.get(cc.key_version)
+    if master_key is None:
+        # C3: do not reveal which versions exist; same code as an AAD mismatch.
+        return _deny(app, ReasonCode.CONTEXT_MISMATCH, req.request_id,
                      document_id=cc.document_id, **audit_ids)
     if cc.protection_level not in (1, 2):
         return _deny(app, ReasonCode.MALFORMED_METADATA, req.request_id,
@@ -182,7 +184,7 @@ def unwrap(req: UnwrapRequest, request: Request) -> object:
         context_schema_version=cc.context_schema_version,
     )
     try:
-        file_key = unwrap_file_key(app.state.master_key, req.wrapped_file_key.model_dump(), ctx)
+        file_key = unwrap_file_key(master_key, req.wrapped_file_key.model_dump(), ctx)
     except CryptoVerificationError:
         # blob does not verify under this key+context (mismatch or tampering)
         return _deny(app, ReasonCode.CONTEXT_MISMATCH, req.request_id,
