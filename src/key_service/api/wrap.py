@@ -18,7 +18,24 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _deny(reason: ReasonCode, request_id: str, status: int) -> JSONResponse:
+def _deny(app: object, reason: ReasonCode, request_id: str, status: int,
+          *, document_id: str | None = None) -> JSONResponse:
+    """Record a deny audit row (best-effort), then return the safe denial.
+
+    The audit write here is best-effort: if it fails we still deny. We must NOT
+    recurse or 500 on an audit failure during a denial — the request is already
+    being refused.
+    """
+    event = AuditEvent(
+        timestamp=datetime.now(timezone.utc).isoformat(),
+        operation="wrap", decision="deny", reason_code=reason.value,
+        request_id=request_id, document_id=document_id, key_version=None,
+        grant_jti=None, grant_issuer=None, backend_identity=None,
+    )
+    try:
+        app.state.audit_store.append(event)  # type: ignore[attr-defined]
+    except AuditWriteError:
+        pass  # already denying; do not escalate
     return JSONResponse(status_code=status,
                         content={"request_id": request_id, "reason": reason.value})
 
@@ -29,10 +46,10 @@ def wrap(req: WrapRequest, request: Request) -> object:
     now = datetime.now(timezone.utc).isoformat()
 
     if not app.state.lock_manager.is_unlocked():
-        return _deny(ReasonCode.LOCKED, req.request_id, status=409)
+        return _deny(app, ReasonCode.LOCKED, req.request_id, status=409)
 
     if app.state.master_key is None:
-        return _deny(ReasonCode.UNAVAILABLE, req.request_id, status=503)
+        return _deny(app, ReasonCode.UNAVAILABLE, req.request_id, status=503)
 
     cc = req.crypto_context
     ctx = CryptoContext(
@@ -43,15 +60,18 @@ def wrap(req: WrapRequest, request: Request) -> object:
     try:
         file_key = base64.b64decode(req.plaintext_file_key.encode("ascii"))
     except Exception:
-        return _deny(ReasonCode.MALFORMED_METADATA, req.request_id, status=400)
+        return _deny(app, ReasonCode.MALFORMED_METADATA, req.request_id, status=400,
+                     document_id=cc.document_id)
     if len(file_key) != 32:
-        return _deny(ReasonCode.MALFORMED_METADATA, req.request_id, status=400)
+        return _deny(app, ReasonCode.MALFORMED_METADATA, req.request_id, status=400,
+                     document_id=cc.document_id)
 
     try:
         blob = wrap_file_key(app.state.master_key, file_key, ctx)
     except Exception:
         logger.exception("wrap_file_key failed")
-        return _deny(ReasonCode.UNAVAILABLE, req.request_id, status=503)
+        return _deny(app, ReasonCode.UNAVAILABLE, req.request_id, status=503,
+                     document_id=cc.document_id)
 
     event = AuditEvent(
         timestamp=now, operation="wrap", decision="allow", reason_code=None,
@@ -62,7 +82,12 @@ def wrap(req: WrapRequest, request: Request) -> object:
     try:
         app.state.audit_store.append(event)
     except AuditWriteError:
-        return _deny(ReasonCode.UNAVAILABLE, req.request_id, status=503)
+        # the allow-audit failed: fail closed, no wrap returned. Do NOT use _deny
+        # here (it would try to write again); just return the safe code.
+        return JSONResponse(
+            status_code=503,
+            content={"request_id": req.request_id, "reason": ReasonCode.UNAVAILABLE.value},
+        )
 
     return WrapResponse(
         request_id=req.request_id,

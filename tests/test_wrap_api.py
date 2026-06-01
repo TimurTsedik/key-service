@@ -39,6 +39,45 @@ def test_wrap_when_locked_is_refused(tmp_path):
     assert resp.json()["reason"] == "locked"
 
 
+def test_wrap_denial_when_locked_is_audited(tmp_path):
+    """A denied wrap (locked) writes a deny audit row (forensic history)."""
+    app = create_app()
+    from key_service.audit.store import AuditStore
+    app.state.audit_store = AuditStore(str(tmp_path / "audit.db"))
+    client = TestClient(app)
+    before = app.state.audit_store.count()
+    client.post("/wrap", json=_wrap_body())
+    assert app.state.audit_store.count() == before + 1
+
+
+def test_wrap_malformed_key_is_audited(tmp_path):
+    """A malformed-input denial is also recorded."""
+    client, _ = _client_unlocked(tmp_path)
+    before = client.app.state.audit_store.count()
+    bad = _wrap_body()
+    bad["plaintext_file_key"] = "not-base64!!!"
+    resp = client.post("/wrap", json=bad)
+    assert resp.status_code == 400
+    assert client.app.state.audit_store.count() == before + 1
+
+
+def test_wrap_denial_audit_failure_still_denies(tmp_path):
+    """If the deny-audit write itself fails, we still deny (no recursion/500)."""
+    from key_service.audit.store import AuditWriteError
+    app = create_app()
+
+    class FailingStore:
+        def append(self, event):  # noqa: ANN001
+            raise AuditWriteError("disk full")
+
+    app.state.audit_store = FailingStore()
+    client = TestClient(app)
+    resp = client.post("/wrap", json=_wrap_body())  # locked → deny path
+    # still a clean denial, not a 500
+    assert resp.status_code in (409, 503)
+    assert "reason" in resp.json()
+
+
 def test_wrap_roundtrips_and_returns_blob(tmp_path):
     client, master = _client_unlocked(tmp_path)
     body = _wrap_body()
