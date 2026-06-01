@@ -80,6 +80,15 @@ class RateLimiter:
         ]
         return all(results)
 
+    def check_wrap(self, *, now: int, document_id: str) -> bool:
+        """Rate-limit a /wrap call. Wrap carries no grant (no iss/user/purpose), so
+        only the global and per-document buckets apply. Hits both (no short-circuit)."""
+        results = [
+            self._buckets["global"].check_and_hit("*", now),
+            self._buckets["document"].check_and_hit(document_id, now),
+        ]
+        return all(results)
+
     def emergency_tripped(self, now: int) -> bool:
         """Hit the global emergency counter; return True once the emergency
         threshold is exceeded (far above the soft per-scope caps). Counted on

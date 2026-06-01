@@ -184,3 +184,39 @@ def test_no_public_unlock_or_lock_route(tmp_path):
     assert client.post("/unlock", json={"passphrase": "pw"}).status_code == 404
     assert client.post("/lock").status_code == 404
     assert client.post("/admin/unlock", json={"passphrase": "pw"}).status_code == 404
+
+
+def test_wrap_requires_service_token_when_configured(tmp_path):
+    from key_service.audit.store import AuditStore
+    from key_service.config import Settings
+    master = os.urandom(32)
+    app = create_app(Settings(service_token="secret-wrap-token-xyz"))
+    app.state.audit_store = AuditStore(str(tmp_path / "audit.db"))
+    app.state.lock_manager.unlock(changed_by="t", reason="t")
+    app.state.master_keys = {1: master}
+    app.state.active_key_version = 1
+    client = TestClient(app)
+    bad = client.post("/wrap", json=_wrap_body())
+    assert bad.status_code == 403
+    assert bad.json()["reason"] == "backend_auth_failed"
+    ok = client.post("/wrap", json=_wrap_body(),
+                     headers={"x-service-token": "secret-wrap-token-xyz"})
+    assert ok.status_code == 200
+
+
+def test_wrap_rate_limited_after_threshold(tmp_path):
+    from key_service.audit.store import AuditStore
+    from key_service.config import Settings
+    master = os.urandom(32)
+    app = create_app(Settings(rate_limit_per_document=2))
+    app.state.audit_store = AuditStore(str(tmp_path / "audit.db"))
+    app.state.lock_manager.unlock(changed_by="t", reason="t")
+    app.state.master_keys = {1: master}
+    app.state.active_key_version = 1
+    client = TestClient(app)
+    body = _wrap_body()  # document_id "doc-1"
+    assert client.post("/wrap", json=body).status_code == 200
+    assert client.post("/wrap", json=body).status_code == 200
+    r = client.post("/wrap", json=body)
+    assert r.status_code == 429
+    assert r.json()["reason"] == "rate_limited"

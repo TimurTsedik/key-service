@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hmac
 import logging
 from datetime import datetime, timezone
 
@@ -48,11 +49,29 @@ def wrap(req: WrapRequest, request: Request) -> object:
     if not app.state.lock_manager.is_unlocked():
         return _deny(app, ReasonCode.LOCKED, req.request_id, status=409)
 
+    # transport auth (ADR-0005 v1) — must precede any wrap policy check, same as
+    # /unwrap. Not enforced when no token is configured (verify_runtime requires it
+    # in staging/prod). Constant-time compare.
+    token = app.state.service_token
+    if token is not None:
+        presented = request.headers.get("x-service-token", "")
+        if not hmac.compare_digest(presented, token):
+            return _deny(app, ReasonCode.BACKEND_AUTH_FAILED, req.request_id, status=403)
+
     active = app.state.active_key_version
     if active is None or active not in app.state.master_keys:
         return _deny(app, ReasonCode.UNAVAILABLE, req.request_id, status=503)
 
     cc = req.crypto_context
+    # rate limits — wrap carries no grant, so only global + per-document buckets
+    # apply (Rate_Limiting_Model). Throttles a runaway/compromised backend's wrap
+    # flood and its chosen-plaintext encryption-oracle volume. Process-local (C2).
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    app.state.rate_limiter.prune(now_ts)
+    if not app.state.rate_limiter.check_wrap(now=now_ts, document_id=cc.document_id):
+        return _deny(app, ReasonCode.RATE_LIMITED, req.request_id, status=429,
+                     document_id=cc.document_id)
+
     if cc.key_version != active:
         return _deny(app, ReasonCode.MALFORMED_METADATA, req.request_id, status=400,
                      document_id=cc.document_id)
