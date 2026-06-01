@@ -73,13 +73,16 @@ def unwrap(req: UnwrapRequest, request: Request) -> object:
     if not app.state.lock_manager.is_unlocked():
         return _deny(app, ReasonCode.LOCKED, req.request_id)
 
-    # check 2: transport auth — STUB (static service token; placeholder for mTLS,
-    # TASK-0011). When service_token is unset, transport auth is not enforced.
-    if s.service_token is not None:
+    # check 2: transport auth (ADR-0005 v1 — static service token over the
+    # loopback/private-network binding; mTLS is the documented cross-host upgrade).
+    # When no token is configured, transport auth is not enforced — `verify_runtime`
+    # refuses this in staging/prod (SR-0003 C1), so it can only happen in dev/test.
+    token = app.state.service_token
+    if token is not None:
         presented = request.headers.get("x-service-token", "")
-        if not hmac.compare_digest(presented, s.service_token):
+        if not hmac.compare_digest(presented, token):
             return _deny(app, ReasonCode.BACKEND_AUTH_FAILED, req.request_id)
-    backend_identity = "service-token" if s.service_token is not None else "anonymous"
+    backend_identity = "service-token" if token is not None else "anonymous"
 
     if app.state.master_key is None:
         return _deny(app, ReasonCode.UNAVAILABLE, req.request_id,

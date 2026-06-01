@@ -255,3 +255,23 @@ def test_unwrap_route_exists_and_unlock_lock_still_absent(tmp_path):
     # admin ops remain CLI-only
     assert client.post("/unlock", json={"passphrase": "pw"}).status_code == 404
     assert client.post("/lock").status_code == 404
+
+
+def test_unwrap_service_token_from_file_is_enforced(tmp_path, monkeypatch):
+    tok = "file-tok-abcdefghijklmnop"
+    tf = tmp_path / "svc.tok"
+    tf.write_text(tok + "\n")
+    settings = Settings(issuer_keys={ISS: base64.b64encode(PUB).decode()},
+                        service_token_file=str(tf))
+    app = _app(tmp_path, settings=settings)
+    _patch_now(app, monkeypatch)
+    blob, _ = _wrapped_for(app)
+    client = TestClient(app)
+    # missing/wrong header -> denied
+    bad = client.post("/unwrap", json=_body(app, blob=blob))
+    assert bad.status_code == 403
+    assert bad.json()["reason"] == "backend_auth_failed"
+    # correct header (the file's token, newline stripped) -> allowed
+    ok = client.post("/unwrap", json=_body(app, blob=blob),
+                     headers={"x-service-token": tok})
+    assert ok.status_code == 200, ok.text

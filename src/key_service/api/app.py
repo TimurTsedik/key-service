@@ -30,6 +30,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.gcm_siv = gcm_siv_available()
     app.state.issuer_registry = IssuerRegistry(settings.issuer_keys)
     app.state.replay_cache = ReplayCache()
+    app.state.service_token = settings.resolved_service_token()
     app.include_router(health.router)
     app.include_router(wrap.router)
     app.include_router(unwrap.router)
