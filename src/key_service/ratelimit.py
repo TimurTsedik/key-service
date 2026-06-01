@@ -10,6 +10,10 @@ class RateLimitBucket:
     clears it and a multi-process deployment needs a shared store (SR-0003 C2).
     Fixed windows allow a worst-case ~2x burst across a window boundary; acceptable
     for a coarse safety throttle, not a precise quota.
+
+    Memory: distinct-key cardinality per window is bounded by the requests admitted
+    upstream — i.e. by the `per_iss`/`global` caps in `RateLimiter` — so raising
+    those caps proportionally raises peak memory. `prune` drops elapsed windows.
     """
 
     def __init__(self, limit: int, window_seconds: int) -> None:
