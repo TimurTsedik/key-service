@@ -303,3 +303,38 @@ def test_unwrap_service_token_from_file_is_enforced(tmp_path, monkeypatch):
     ok = client.post("/unwrap", json=_body(app, blob=blob),
                      headers={"x-service-token": tok})
     assert ok.status_code == 200, ok.text
+
+
+def test_level2_inner_blob_roundtrips_through_wrap_and_unwrap(tmp_path, monkeypatch):
+    # The key-service handles ONLY the inner blob of a Level-2 document — the
+    # passphrase-derived OUTER layer is client-side and never reaches the server
+    # (ADR-0012, Product_Boundary). This proves the key-service half round-trips
+    # end-to-end at protection_level=2 through /wrap then /unwrap.
+    app = _app(tmp_path)
+    _patch_now(app, monkeypatch)
+    client = TestClient(app)
+    fk = os.urandom(32)
+    ctx = _ctx_dict(doc="doc-1", pl=2)
+    w = client.post("/wrap", json={
+        "request_id": "req-w",
+        "plaintext_file_key": base64.b64encode(fk).decode(),
+        "crypto_context": ctx,
+    })
+    assert w.status_code == 200, w.text
+    blob = w.json()["wrapped_file_key"]
+    u = client.post("/unwrap", json=_body(app, ctx=ctx, blob=blob))
+    assert u.status_code == 200, u.text
+    assert base64.b64decode(u.json()["plaintext_file_key"]) == fk
+
+
+def test_unwrap_protection_level_mismatch_is_context_mismatch(tmp_path, monkeypatch):
+    # protection_level is bound into the AAD: a blob wrapped at level 2 cannot be
+    # unwrapped by claiming level 1. Prevents silently treating an L2 inner blob
+    # as an L1 document (or vice versa).
+    app = _app(tmp_path)
+    _patch_now(app, monkeypatch)
+    blob, _ = _wrapped_for(app, doc="doc-1", pl=2)
+    client = TestClient(app)
+    u = client.post("/unwrap", json=_body(app, ctx=_ctx_dict(doc="doc-1", pl=1), blob=blob))
+    assert u.status_code == 403
+    assert u.json()["reason"] == "context_mismatch"
