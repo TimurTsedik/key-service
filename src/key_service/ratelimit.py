@@ -55,6 +55,7 @@ class RateLimiter:
         per_user: int,
         per_document: int,
         per_purpose: int,
+        emergency_threshold: int,
     ) -> None:
         self._buckets: dict[str, RateLimitBucket] = {
             "global": RateLimitBucket(global_limit, window_seconds),
@@ -63,6 +64,7 @@ class RateLimiter:
             "document": RateLimitBucket(per_document, window_seconds),
             "purpose": RateLimitBucket(per_purpose, window_seconds),
         }
+        self._emergency = RateLimitBucket(emergency_threshold, window_seconds)
 
     def check(
         self, *, now: int, iss: str, user_id: str, document_id: str, purpose: str
@@ -78,6 +80,14 @@ class RateLimiter:
         ]
         return all(results)
 
+    def emergency_tripped(self, now: int) -> bool:
+        """Hit the global emergency counter; return True once the emergency
+        threshold is exceeded (far above the soft per-scope caps). Counted on
+        EVERY unwrap attempt reaching this point, so a sustained flood trips it
+        even while individual requests are being soft-throttled (429)."""
+        return not self._emergency.check_and_hit("*", now)
+
     def prune(self, now: int) -> None:
         for bucket in self._buckets.values():
             bucket.prune(now)
+        self._emergency.prune(now)

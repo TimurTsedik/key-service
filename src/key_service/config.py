@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     rate_limit_per_user: int = Field(default=120, ge=1)
     rate_limit_per_document: int = Field(default=60, ge=1)
     rate_limit_per_purpose: int = Field(default=600, ge=1)
+    emergency_global_threshold: int = Field(default=5000, ge=1)
+    emergency_autolock_enabled: bool = True
 
     def resolved_service_token(self) -> str | None:
         """The active transport service token: the contents of `service_token_file`

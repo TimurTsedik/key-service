@@ -51,6 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         per_user=settings.rate_limit_per_user,
         per_document=settings.rate_limit_per_document,
         per_purpose=settings.rate_limit_per_purpose,
+        emergency_threshold=settings.emergency_global_threshold,
     )
     app.include_router(health.router)
     app.include_router(wrap.router)

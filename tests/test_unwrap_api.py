@@ -338,3 +338,34 @@ def test_unwrap_protection_level_mismatch_is_context_mismatch(tmp_path, monkeypa
     u = client.post("/unwrap", json=_body(app, ctx=_ctx_dict(doc="doc-1", pl=1), blob=blob))
     assert u.status_code == 403
     assert u.json()["reason"] == "context_mismatch"
+
+
+def test_unwrap_auto_emergency_locks_when_threshold_exceeded(tmp_path, monkeypatch):
+    app = _app(tmp_path, settings=_settings(
+        rate_limit_global=100000, emergency_global_threshold=2))
+    _patch_now(app, monkeypatch)
+    blob, _ = _wrapped_for(app, doc="doc-1")
+    client = TestClient(app)
+    for i in range(2):
+        r = client.post("/unwrap", json=_body(app, grant=_grant(_claims(jti=f"j-{i}")), blob=blob))
+        assert r.status_code == 200, r.text
+    r = client.post("/unwrap", json=_body(app, grant=_grant(_claims(jti="j-2")), blob=blob))
+    assert r.status_code in (409, 429)
+    assert app.state.lock_manager.state.value == "emergency_locked"
+    assert app.state.master_key is None
+    r = client.post("/unwrap", json=_body(app, grant=_grant(_claims(jti="j-3")), blob=blob))
+    assert r.status_code == 409
+    assert r.json()["reason"] == "locked"
+
+
+def test_unwrap_autolock_disabled_does_not_lock(tmp_path, monkeypatch):
+    app = _app(tmp_path, settings=_settings(
+        rate_limit_global=100000, emergency_global_threshold=1,
+        emergency_autolock_enabled=False))
+    _patch_now(app, monkeypatch)
+    blob, _ = _wrapped_for(app, doc="doc-1")
+    client = TestClient(app)
+    for i in range(3):
+        client.post("/unwrap", json=_body(app, grant=_grant(_claims(jti=f"j-{i}")), blob=blob))
+    assert app.state.lock_manager.state.value == "unlocked"
+    assert app.state.master_key is not None

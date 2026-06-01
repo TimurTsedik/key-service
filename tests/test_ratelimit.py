@@ -33,7 +33,8 @@ def test_prune_drops_stale_windows():
 
 def _limiter(**over):
     cfg = dict(window_seconds=60, global_limit=100, per_iss=100,
-               per_user=100, per_document=100, per_purpose=100)
+               per_user=100, per_document=100, per_purpose=100,
+               emergency_threshold=100000)
     cfg.update(over)
     return RateLimiter(**cfg)
 
@@ -94,3 +95,11 @@ def test_all_six_rate_limit_defaults():
     assert s.rate_limit_per_user == 120
     assert s.rate_limit_per_document == 60
     assert s.rate_limit_per_purpose == 600
+
+
+def test_emergency_tripped_only_above_emergency_threshold():
+    rl = _limiter(global_limit=1, emergency_threshold=3)
+    assert rl.emergency_tripped(now=1000) is False  # 1
+    assert rl.emergency_tripped(now=1000) is False  # 2
+    assert rl.emergency_tripped(now=1000) is False  # 3
+    assert rl.emergency_tripped(now=1000) is True   # 4 -> over emergency threshold

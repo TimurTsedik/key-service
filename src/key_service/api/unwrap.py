@@ -39,6 +39,30 @@ _GRANT_REASON = {
 }
 
 
+def _auto_emergency_lock(app: object, request_id: str) -> None:
+    """Drop the master key and transition to emergency_locked, best-effort audit.
+    Called when the global emergency threshold is crossed — a self-defense
+    fail-safe (Rate_Limiting_Model / State_Machine). Never raises: the lock is the
+    safe action even if the audit write fails."""
+    app.state.master_key = None                  # type: ignore[attr-defined]
+    app.state.active_key_version = None          # type: ignore[attr-defined]
+    app.state.lock_manager.lock(                 # type: ignore[attr-defined]
+        changed_by="auto-emergency",
+        reason="global emergency threshold exceeded",
+        emergency=True,
+    )
+    event = AuditEvent(
+        timestamp=datetime.now(timezone.utc).isoformat(),
+        operation="emergency_lock", decision="allow", reason_code="auto_threshold",
+        request_id=request_id, document_id=None, key_version=None,
+        grant_jti=None, grant_issuer=None, backend_identity="auto",
+    )
+    try:
+        app.state.audit_store.append(event)      # type: ignore[attr-defined]
+    except AuditWriteError:
+        pass
+
+
 def _deny(
     app: object,
     reason: ReasonCode,
@@ -123,6 +147,13 @@ def unwrap(req: UnwrapRequest, request: Request) -> object:
     # (Rate_Limiting_Model, SR-0001 Finding 8). Multi-process needs a shared store
     # (SR-0003 C2). Runs before the AEAD decrypt so hammering can't force crypto.
     app.state.rate_limiter.prune(now)
+    # 8a: global emergency threshold — far above the soft caps. Crossing it means a
+    # sustained flood; fail safe by dropping the key and emergency-locking. Opt-out
+    # via emergency_autolock_enabled (self-DoS guard). See Rate_Limiting_Model.
+    if s.emergency_autolock_enabled and app.state.rate_limiter.emergency_tripped(now):
+        _auto_emergency_lock(app, req.request_id)
+        return _deny(app, ReasonCode.LOCKED, req.request_id, **audit_ids)
+    # 8b: soft per-scope limits
     if not app.state.rate_limiter.check(
         now=now, iss=claims.iss, user_id=claims.user_id,
         document_id=cc.document_id, purpose=claims.purpose,
