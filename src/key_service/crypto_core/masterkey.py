@@ -16,10 +16,13 @@ KEK_NONCE_LEN = 12
 SALT_LEN = 16
 
 
-def _master_aad(format_version: int, key_version: int) -> bytes:
-    """AAD binding the envelope format_version and THIS key's version, so tampering
-    with either on disk makes that entry's decrypt fail (SR-0002 F3, per-version)."""
-    return b"key-service-master-key-v1|fv=%d|kv=%d" % (format_version, key_version)
+def _master_aad(format_version: int, key_version: int, active_key_version: int) -> bytes:
+    """AAD binding the envelope format_version, THIS key's version, AND the file's
+    active_key_version. Tampering with any of the three on disk makes the entry's
+    decrypt fail (SR-0002 F3 — preserved per-version, incl. active_key_version which
+    v1 also authenticated)."""
+    return b"key-service-master-key-v1|fv=%d|kv=%d|akv=%d" % (
+        format_version, key_version, active_key_version)
 
 
 class InvalidPassphrase(Exception):
@@ -67,7 +70,7 @@ def _build_envelope(
     entries: dict[str, dict[str, str]] = {}
     for version, key in keys.items():
         nonce = os.urandom(KEK_NONCE_LEN)
-        aad = _master_aad(FORMAT_VERSION, version)
+        aad = _master_aad(FORMAT_VERSION, version, active_key_version)
         entries[str(version)] = {
             "kek_nonce": _b64e(nonce),
             "encrypted_master_key": _b64e(AESGCMSIV(kek).encrypt(nonce, key, aad)),
@@ -99,19 +102,20 @@ def create_master_key_file(
 
 def _decrypt_keys(env: dict[str, object], kek: bytes) -> dict[int, bytes]:
     """Decrypt all key entries from a v1 or v2 envelope into {version: key}."""
-    fv = int(env["format_version"])  # type: ignore[arg-type]
+    fv = int(str(env["format_version"]))
     if fv == 1:
-        akv = int(env["active_key_version"])  # type: ignore[arg-type]
+        akv = int(str(env["active_key_version"]))
         aad = b"key-service-master-key-v1|fv=%d|akv=%d" % (1, akv)
         key = AESGCMSIV(kek).decrypt(
             _b64d(str(env["kek_nonce"])), _b64d(str(env["encrypted_master_key"])), aad)
         return {akv: key}
+    akv = int(str(env["active_key_version"]))
     out: dict[int, bytes] = {}
     keys_map = env["keys"]
     assert isinstance(keys_map, dict)
     for version_str, entry in keys_map.items():
         version = int(version_str)
-        aad = _master_aad(fv, version)
+        aad = _master_aad(fv, version, akv)
         assert isinstance(entry, dict)
         out[version] = AESGCMSIV(kek).decrypt(
             _b64d(str(entry["kek_nonce"])), _b64d(str(entry["encrypted_master_key"])), aad)
@@ -127,7 +131,11 @@ def unlock_master_key(path: str, *, passphrase: str) -> UnlockedMasterKey:
         keys = _decrypt_keys(env, kek)
     except Exception as exc:
         raise InvalidPassphrase("passphrase did not decrypt master key") from exc
-    return UnlockedMasterKey(keys=keys, active_key_version=int(env["active_key_version"]))  # type: ignore[arg-type]
+    active = int(str(env["active_key_version"]))
+    if active not in keys:
+        # fail closed at unlock rather than deferring to a lazy `active_key` access
+        raise InvalidPassphrase("active key version not present in key set")
+    return UnlockedMasterKey(keys=keys, active_key_version=active)
 
 
 def rotate_master_key_file(path: str, *, passphrase: str) -> int:

@@ -62,17 +62,14 @@ def _tamper(path, field, value):
 
 
 def test_tampering_active_key_version_fails_unlock(tmp_path):
-    """Tampering active_key_version on a v2 file: the per-version AAD is bound to
-    each key's own version number, not the active_key_version field, so the key
-    entries still decrypt — but the returned active_key_version won't match any
-    stored key, raising KeyError → InvalidPassphrase."""
+    """Tampering active_key_version on a v2 file fails closed at unlock: the field
+    is bound into every entry's AAD (SR-0002 F3, preserved), so flipping it makes
+    all entries fail to decrypt → InvalidPassphrase (not a deferred KeyError)."""
     path = str(tmp_path / "mk.json")
     create_master_key_file(path, passphrase="pw", active_key_version=1)
     _tamper(path, "active_key_version", 99)
-    # active_key property accesses keys[99] which doesn't exist → KeyError
-    mk = unlock_master_key(path, passphrase="pw")
-    with pytest.raises(KeyError):
-        _ = mk.active_key
+    with pytest.raises(InvalidPassphrase):
+        unlock_master_key(path, passphrase="pw")
 
 
 def test_tampering_format_version_fails_unlock(tmp_path):
@@ -157,3 +154,23 @@ def test_rewrap_migrates_file_key_to_active_version(tmp_path):
                          protection_level=1, context_schema_version=2)
     assert blob_v2["key_version"] == 2
     assert unwrap_file_key(u2.keys[2], blob_v2, ctx2) == fk
+
+
+def test_tampering_active_key_version_after_rotation_fails(tmp_path):
+    import json
+
+    from key_service.crypto_core import InvalidPassphrase
+    p = str(tmp_path / "mk.json")
+    create_master_key_file(p, passphrase="pw", active_key_version=1)
+    rotate_master_key_file(p, passphrase="pw")  # now active=2, keys {1,2}
+    with open(p, encoding="utf-8") as f:
+        env = json.load(f)
+    env["active_key_version"] = 1  # tamper: redirect active to the old version
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(env, f)
+    try:
+        unlock_master_key(p, passphrase="pw")
+        raised = False
+    except InvalidPassphrase:
+        raised = True
+    assert raised
