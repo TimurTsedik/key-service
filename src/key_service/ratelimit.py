@@ -35,3 +35,45 @@ class RateLimitBucket:
             stale = [k for k, (start, _) in self._counts.items() if now - start >= self._window]
             for k in stale:
                 del self._counts[k]
+
+
+class RateLimiter:
+    """Holds one fixed-window bucket per scope (Rate_Limiting_Model). A request
+    must pass EVERY bucket. Every bucket is hit (no short-circuit), so the request
+    counts against all scopes even when one scope is the one that denies it."""
+
+    def __init__(
+        self,
+        *,
+        window_seconds: int,
+        global_limit: int,
+        per_iss: int,
+        per_user: int,
+        per_document: int,
+        per_purpose: int,
+    ) -> None:
+        self._buckets: dict[str, RateLimitBucket] = {
+            "global": RateLimitBucket(global_limit, window_seconds),
+            "iss": RateLimitBucket(per_iss, window_seconds),
+            "user": RateLimitBucket(per_user, window_seconds),
+            "document": RateLimitBucket(per_document, window_seconds),
+            "purpose": RateLimitBucket(per_purpose, window_seconds),
+        }
+
+    def check(
+        self, *, now: int, iss: str, user_id: str, document_id: str, purpose: str
+    ) -> bool:
+        """Hit all five buckets; return True only if ALL are within limit. The list
+        is fully evaluated (not short-circuited) so each bucket records the hit."""
+        results = [
+            self._buckets["global"].check_and_hit("*", now),
+            self._buckets["iss"].check_and_hit(iss, now),
+            self._buckets["user"].check_and_hit(user_id, now),
+            self._buckets["document"].check_and_hit(document_id, now),
+            self._buckets["purpose"].check_and_hit(purpose, now),
+        ]
+        return all(results)
+
+    def prune(self, now: int) -> None:
+        for bucket in self._buckets.values():
+            bucket.prune(now)

@@ -29,6 +29,14 @@ class Settings(BaseSettings):
     clock_skew_seconds: int = Field(default=5, ge=0)
     max_grant_ttl_seconds: int = Field(default=120, ge=1)
 
+    # --- rate limits (per-unwrap; Rate_Limiting_Model) ---
+    rate_limit_window_seconds: int = Field(default=60, ge=1)
+    rate_limit_global: int = Field(default=600, ge=1)
+    rate_limit_per_iss: int = Field(default=600, ge=1)
+    rate_limit_per_user: int = Field(default=120, ge=1)
+    rate_limit_per_document: int = Field(default=60, ge=1)
+    rate_limit_per_purpose: int = Field(default=600, ge=1)
+
     def resolved_service_token(self) -> str | None:
         """The active transport service token: the contents of `service_token_file`
         (preferred) if set, else `service_token`. Trailing whitespace/newline is
