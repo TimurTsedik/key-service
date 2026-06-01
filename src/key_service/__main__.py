@@ -8,6 +8,7 @@ import uvicorn
 from key_service.admin.control import serve_control_socket
 from key_service.api.app import create_app, verify_runtime
 from key_service.config import Settings
+from key_service.observability import init_sentry
 
 
 def main() -> None:
@@ -21,6 +22,9 @@ def main() -> None:
     except RuntimeError as exc:
         print(f"fatal: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
+
+    if init_sentry(settings):
+        print("sentry: enabled", file=sys.stderr)
 
     stop_event = threading.Event()
     socket_thread = threading.Thread(

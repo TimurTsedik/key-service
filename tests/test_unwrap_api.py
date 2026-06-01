@@ -369,3 +369,19 @@ def test_unwrap_autolock_disabled_does_not_lock(tmp_path, monkeypatch):
         client.post("/unwrap", json=_body(app, grant=_grant(_claims(jti=f"j-{i}")), blob=blob))
     assert app.state.lock_manager.state.value == "unlocked"
     assert app.state.master_key is not None
+
+
+def test_auto_emergency_lock_emits_sentry_alarm(tmp_path, monkeypatch):
+    calls = []
+    import key_service.api.unwrap as mod
+    monkeypatch.setattr(mod, "alarm", lambda message, **extra: calls.append(message))
+    app = _app(tmp_path, settings=_settings(
+        rate_limit_global=100000, emergency_global_threshold=1))
+    _patch_now(app, monkeypatch)
+    blob, _ = _wrapped_for(app, doc="doc-1")
+    client = TestClient(app)
+    client.post("/unwrap", json=_body(app, grant=_grant(_claims(jti="j-0")), blob=blob))
+    client.post("/unwrap", json=_body(app, grant=_grant(_claims(jti="j-1")), blob=blob))
+    assert app.state.lock_manager.state.value == "emergency_locked"
+    assert len(calls) == 1
+    assert "auto_emergency_lock" in calls[0]

@@ -14,6 +14,7 @@ from key_service.audit.store import AuditWriteError
 from key_service.crypto_core import CryptoContext, CryptoVerificationError, unwrap_file_key
 from key_service.errors import ReasonCode
 from key_service.grants.verifier import GrantRejected, verify_grant
+from key_service.observability import alarm
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,9 @@ def _auto_emergency_lock(app: object, request_id: str) -> None:
         app.state.audit_store.append(event)      # type: ignore[attr-defined]
     except AuditWriteError:
         pass
+    # Off-box alarm (forensic, not protection): tells the owner the service defended
+    # itself. No-op if Sentry is not configured; carries no secrets.
+    alarm("auto_emergency_lock: global emergency threshold exceeded")
 
 
 def _deny(
