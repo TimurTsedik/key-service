@@ -245,3 +245,13 @@ def test_unwrap_unexpected_crypto_error_fails_closed_as_unavailable(tmp_path, mo
     assert resp.json()["reason"] == "unavailable"
     assert "plaintext_file_key" not in resp.json()
     assert "unexpected-internal-bug" not in resp.text  # no internal detail leaks
+
+
+def test_unwrap_route_exists_and_unlock_lock_still_absent(tmp_path):
+    app = _app(tmp_path)
+    client = TestClient(app)
+    # /unwrap is a real route (422 on empty body = validation, not 404)
+    assert client.post("/unwrap", json={}).status_code == 422
+    # admin ops remain CLI-only
+    assert client.post("/unlock", json={"passphrase": "pw"}).status_code == 404
+    assert client.post("/lock").status_code == 404
