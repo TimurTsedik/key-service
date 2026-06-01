@@ -41,3 +41,15 @@ class WrappedFileKeyModel(BaseModel):
 class WrapResponse(BaseModel):
     request_id: str
     wrapped_file_key: WrappedFileKeyModel
+
+
+class UnwrapRequest(BaseModel):
+    request_id: str
+    authorization_grant: str
+    crypto_context: CryptoContextModel
+    wrapped_file_key: WrappedFileKeyModel
+
+
+class UnwrapResponse(BaseModel):
+    request_id: str
+    plaintext_file_key: str  # base64, 32 bytes

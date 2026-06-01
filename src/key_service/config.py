@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 KNOWN_ENVIRONMENTS = {"dev", "test", "staging", "prod"}
@@ -15,6 +15,15 @@ class Settings(BaseSettings):
     bind_host: str = "127.0.0.1"  # never default to 0.0.0.0 (no public access)
     bind_port: int = 8081
     control_socket: str = "key-service.sock"
+
+    # --- M2 grant verification (unwrap) ---
+    issuer_keys: dict[str, str] = {}            # iss -> base64 Ed25519 PUBLIC key
+    service_token: str | None = None            # transport-auth STUB (placeholder
+                                                 # for mTLS, TASK-0011). When None,
+                                                 # transport auth is not enforced.
+    allowed_purposes: set[str] = {"download", "analysis"}
+    clock_skew_seconds: int = Field(default=5, ge=0)
+    max_grant_ttl_seconds: int = Field(default=120, ge=1)
 
     @field_validator("environment")
     @classmethod
