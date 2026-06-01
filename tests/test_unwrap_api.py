@@ -257,6 +257,34 @@ def test_unwrap_route_exists_and_unlock_lock_still_absent(tmp_path):
     assert client.post("/lock").status_code == 404
 
 
+def test_unwrap_rate_limited_after_threshold(tmp_path, monkeypatch):
+    app = _app(tmp_path, settings=_settings(rate_limit_per_document=2))
+    _patch_now(app, monkeypatch)
+    blob, _ = _wrapped_for(app, doc="doc-1")
+    client = TestClient(app)
+    # two distinct grants (distinct jti) for the same document -> both allowed
+    for i in range(2):
+        g = _grant(_claims(jti=f"j-{i}"))
+        r = client.post("/unwrap", json=_body(app, grant=g, blob=blob))
+        assert r.status_code == 200, r.text
+    # third trips the per-document bucket (limit 2)
+    g = _grant(_claims(jti="j-2"))
+    r = client.post("/unwrap", json=_body(app, grant=g, blob=blob))
+    assert r.status_code == 429
+    assert r.json()["reason"] == "rate_limited"
+
+
+def test_unwrap_rate_limited_denial_is_audited(tmp_path, monkeypatch):
+    app = _app(tmp_path, settings=_settings(rate_limit_per_document=1))
+    _patch_now(app, monkeypatch)
+    blob, _ = _wrapped_for(app, doc="doc-1")
+    client = TestClient(app)
+    client.post("/unwrap", json=_body(app, grant=_grant(_claims(jti="j-0")), blob=blob))  # allowed
+    before = app.state.audit_store.count()
+    client.post("/unwrap", json=_body(app, grant=_grant(_claims(jti="j-1")), blob=blob))  # denied
+    assert app.state.audit_store.count() == before + 1
+
+
 def test_unwrap_service_token_from_file_is_enforced(tmp_path, monkeypatch):
     tok = "file-tok-abcdefghijklmnop"
     tf = tmp_path / "svc.tok"

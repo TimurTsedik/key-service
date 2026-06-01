@@ -30,6 +30,7 @@ _STATUS = {
     ReasonCode.GRANT_EXPIRED: 403,
     ReasonCode.GRANT_REPLAYED: 403,
     ReasonCode.CONTEXT_MISMATCH: 403,
+    ReasonCode.RATE_LIMITED: 429,
 }
 
 _GRANT_REASON = {
@@ -117,8 +118,17 @@ def unwrap(req: UnwrapRequest, request: Request) -> object:
         return _deny(app, ReasonCode.CONTEXT_MISMATCH, req.request_id,
                      document_id=cc.document_id, **audit_ids)
 
-    # check 8: rate limits — DEFERRED (TASK-0010, later plan). Intentional
-    # pass-through in this slice; NOT enforced. See Rate_Limiting_Model.
+    # check 8: rate limits — counted off the VERIFIED grant claims. Process-local
+    # fixed-window buckets; under backend compromise only global/per-iss bite
+    # (Rate_Limiting_Model, SR-0001 Finding 8). Multi-process needs a shared store
+    # (SR-0003 C2). Runs before the AEAD decrypt so hammering can't force crypto.
+    app.state.rate_limiter.prune(now)
+    if not app.state.rate_limiter.check(
+        now=now, iss=claims.iss, user_id=claims.user_id,
+        document_id=cc.document_id, purpose=claims.purpose,
+    ):
+        return _deny(app, ReasonCode.RATE_LIMITED, req.request_id,
+                     document_id=cc.document_id, **audit_ids)
 
     # check 9: key_version + protection_level supported. Single-version slice;
     # multi-version lookup is TASK-0012 (deferred).

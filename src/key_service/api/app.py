@@ -12,6 +12,7 @@ from key_service.config import Settings
 from key_service.crypto_core import gcm_siv_available
 from key_service.grants.registry import IssuerRegistry
 from key_service.grants.replay import ReplayCache
+from key_service.ratelimit import RateLimiter
 from key_service.state import LockManager
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.issuer_registry = IssuerRegistry(settings.issuer_keys)
     app.state.replay_cache = ReplayCache()
     app.state.service_token = settings.resolved_service_token()
+    app.state.rate_limiter = RateLimiter(
+        window_seconds=settings.rate_limit_window_seconds,
+        global_limit=settings.rate_limit_global,
+        per_iss=settings.rate_limit_per_iss,
+        per_user=settings.rate_limit_per_user,
+        per_document=settings.rate_limit_per_document,
+        per_purpose=settings.rate_limit_per_purpose,
+    )
     app.include_router(health.router)
     app.include_router(wrap.router)
     app.include_router(unwrap.router)
