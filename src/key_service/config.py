@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     emergency_global_threshold: int = Field(default=5000, ge=1)
     emergency_autolock_enabled: bool = True
 
+    # --- observability ---
+    sentry_dsn: str | None = None                # KEYSVC_SENTRY_DSN; None = disabled
+
     def resolved_service_token(self) -> str | None:
         """The active transport service token: the contents of `service_token_file`
         (preferred) if set, else `service_token`. Trailing whitespace/newline is
