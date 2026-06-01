@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+import base64
+import hmac
+import logging
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+
+from key_service.api.schemas import UnwrapRequest, UnwrapResponse
+from key_service.audit.event import AuditEvent
+from key_service.audit.store import AuditWriteError
+from key_service.crypto_core import CryptoContext, CryptoVerificationError, unwrap_file_key
+from key_service.errors import ReasonCode
+from key_service.grants.verifier import GrantRejected, verify_grant
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+_STATUS = {
+    ReasonCode.LOCKED: 409,
+    ReasonCode.UNAVAILABLE: 503,
+    ReasonCode.MALFORMED_METADATA: 400,
+    ReasonCode.UNSUPPORTED_KEY_VERSION: 409,
+    ReasonCode.BACKEND_AUTH_FAILED: 403,
+    ReasonCode.UNKNOWN_PURPOSE: 403,
+    ReasonCode.GRANT_INVALID: 403,
+    ReasonCode.GRANT_EXPIRED: 403,
+    ReasonCode.GRANT_REPLAYED: 403,
+    ReasonCode.CONTEXT_MISMATCH: 403,
+}
+
+_GRANT_REASON = {
+    "grant_invalid": ReasonCode.GRANT_INVALID,
+    "grant_expired": ReasonCode.GRANT_EXPIRED,
+}
+
+
+def _deny(
+    app: object,
+    reason: ReasonCode,
+    request_id: str,
+    *,
+    document_id: str | None = None,
+    grant_jti: str | None = None,
+    grant_issuer: str | None = None,
+    backend_identity: str | None = None,
+) -> JSONResponse:
+    """Record a deny audit row (best-effort) then return the safe denial. An audit
+    failure here is swallowed — we are already refusing and must not recurse/500."""
+    event = AuditEvent(
+        timestamp=datetime.now(timezone.utc).isoformat(),
+        operation="unwrap", decision="deny", reason_code=reason.value,
+        request_id=request_id, document_id=document_id, key_version=None,
+        grant_jti=grant_jti, grant_issuer=grant_issuer, backend_identity=backend_identity,
+    )
+    try:
+        app.state.audit_store.append(event)  # type: ignore[attr-defined]
+    except AuditWriteError:
+        pass
+    return JSONResponse(status_code=_STATUS[reason],
+                        content={"request_id": request_id, "reason": reason.value})
+
+
+@router.post("/unwrap")
+def unwrap(req: UnwrapRequest, request: Request) -> object:
+    app = request.app
+    s = app.state.settings
+
+    # check 1: service unlocked
+    if not app.state.lock_manager.is_unlocked():
+        return _deny(app, ReasonCode.LOCKED, req.request_id)
+
+    # check 2: transport auth — STUB (static service token; placeholder for mTLS,
+    # TASK-0011). When service_token is unset, transport auth is not enforced.
+    if s.service_token is not None:
+        presented = request.headers.get("x-service-token", "")
+        if not hmac.compare_digest(presented, s.service_token):
+            return _deny(app, ReasonCode.BACKEND_AUTH_FAILED, req.request_id)
+    backend_identity = "service-token" if s.service_token is not None else "anonymous"
+
+    if app.state.master_key is None:
+        return _deny(app, ReasonCode.UNAVAILABLE, req.request_id,
+                     backend_identity=backend_identity)
+
+    # checks 3,4: grant signature + validity window
+    now = int(datetime.now(timezone.utc).timestamp())
+    try:
+        claims = verify_grant(
+            req.authorization_grant, app.state.issuer_registry,
+            now=now, skew=s.clock_skew_seconds, max_ttl=s.max_grant_ttl_seconds,
+        )
+    except GrantRejected as exc:
+        return _deny(app, _GRANT_REASON.get(exc.reason, ReasonCode.GRANT_INVALID),
+                     req.request_id, backend_identity=backend_identity)
+
+    audit_ids = dict(grant_jti=claims.jti, grant_issuer=claims.iss,
+                     backend_identity=backend_identity)
+
+    # check 5: replay (early non-mutating read; authoritative claim() at commit)
+    app.state.replay_cache.prune(now)
+    if app.state.replay_cache.seen(claims.jti):
+        return _deny(app, ReasonCode.GRANT_REPLAYED, req.request_id, **audit_ids)
+
+    # check 6: purpose allowlisted
+    if claims.purpose not in s.allowed_purposes:
+        return _deny(app, ReasonCode.UNKNOWN_PURPOSE, req.request_id, **audit_ids)
+
+    cc = req.crypto_context
+    # check 7: grant document matches request document
+    if claims.document_id != cc.document_id:
+        return _deny(app, ReasonCode.CONTEXT_MISMATCH, req.request_id,
+                     document_id=cc.document_id, **audit_ids)
+
+    # check 8: rate limits — DEFERRED (TASK-0010, later plan). Intentional
+    # pass-through in this slice; NOT enforced. See Rate_Limiting_Model.
+
+    # check 9: key_version + protection_level supported. Single-version slice;
+    # multi-version lookup is TASK-0012 (deferred).
+    if cc.key_version != app.state.active_key_version:
+        return _deny(app, ReasonCode.UNSUPPORTED_KEY_VERSION, req.request_id,
+                     document_id=cc.document_id, **audit_ids)
+    if cc.protection_level not in (1, 2):
+        return _deny(app, ReasonCode.MALFORMED_METADATA, req.request_id,
+                     document_id=cc.document_id, **audit_ids)
+
+    # check 10: CryptoContext (AAD) matches the presented blob — enforced by the
+    # AEAD decrypt under the master key. Any mismatch/tamper => InvalidTag.
+    ctx = CryptoContext(
+        environment=cc.environment, document_id=cc.document_id,
+        key_version=cc.key_version, protection_level=cc.protection_level,
+        context_schema_version=cc.context_schema_version,
+    )
+    try:
+        file_key = unwrap_file_key(app.state.master_key, req.wrapped_file_key.model_dump(), ctx)
+    except CryptoVerificationError:
+        # blob does not verify under this key+context (mismatch or tampering)
+        return _deny(app, ReasonCode.CONTEXT_MISMATCH, req.request_id,
+                     document_id=cc.document_id, **audit_ids)
+    except Exception:
+        # unexpected failure (e.g. a bug): observable + fail closed, never disguised
+        logger.exception("unwrap_file_key unexpected failure")
+        return _deny(app, ReasonCode.UNAVAILABLE, req.request_id,
+                     document_id=cc.document_id, **audit_ids)
+
+    # commit: atomically single-use the grant (closes the seen()/claim() race)
+    if not app.state.replay_cache.claim(claims.jti, claims.exp):
+        return _deny(app, ReasonCode.GRANT_REPLAYED, req.request_id,
+                     document_id=cc.document_id, **audit_ids)
+
+    event = AuditEvent(
+        timestamp=datetime.now(timezone.utc).isoformat(), operation="unwrap",
+        decision="allow", reason_code=None, request_id=req.request_id,
+        document_id=cc.document_id, key_version=cc.key_version,
+        grant_jti=claims.jti, grant_issuer=claims.iss, backend_identity=backend_identity,
+    )
+    try:
+        app.state.audit_store.append(event)
+    except AuditWriteError:
+        return JSONResponse(
+            status_code=503,
+            content={"request_id": req.request_id, "reason": ReasonCode.UNAVAILABLE.value},
+        )
+
+    return UnwrapResponse(
+        request_id=req.request_id,
+        plaintext_file_key=base64.b64encode(file_key).decode("ascii"),
+    )

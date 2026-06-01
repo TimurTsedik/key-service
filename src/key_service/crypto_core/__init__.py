@@ -1,6 +1,7 @@
 from key_service.crypto_core.aead import (
     ALGORITHM,
     CryptoContext,
+    CryptoVerificationError,
     gcm_siv_available,
     new_file_key,
     serialize_aad,
@@ -22,6 +23,7 @@ from key_service.crypto_core.masterkey import (
 __all__ = [
     "ALGORITHM",
     "CryptoContext",
+    "CryptoVerificationError",
     "gcm_siv_available",
     "new_file_key",
     "serialize_aad",

@@ -7,10 +7,17 @@ from dataclasses import asdict, dataclass
 from typing import TypedDict
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCMSIV
+from cryptography.exceptions import InvalidTag
 
 NONCE_LEN = 12
 FILE_KEY_LEN = 32
 ALGORITHM = "AES-256-GCM-SIV"
+
+
+class CryptoVerificationError(Exception):
+    """The wrapped blob could not be verified/decrypted under this key + context:
+    wrong key, AAD/CryptoContext mismatch, tampering, or a malformed blob. Carries
+    no detail about which — callers map it to a single safe `context_mismatch`."""
 
 
 class WrappedBlob(TypedDict):
@@ -77,5 +84,13 @@ def wrap_file_key(master_key: bytes, file_key: bytes, ctx: CryptoContext) -> Wra
 
 def unwrap_file_key(master_key: bytes, blob: dict[str, object], ctx: CryptoContext) -> bytes:
     aad = serialize_aad(ctx)
-    sealed = _b64d(str(blob["ciphertext"])) + _b64d(str(blob["auth_tag"]))
-    return AESGCMSIV(master_key).decrypt(_b64d(str(blob["nonce"])), sealed, aad)
+    try:
+        nonce = _b64d(str(blob["nonce"]))
+        sealed = _b64d(str(blob["ciphertext"])) + _b64d(str(blob["auth_tag"]))
+    except (KeyError, ValueError) as exc:
+        # malformed/incomplete blob fields (e.g. bad base64) — not a valid sealed blob
+        raise CryptoVerificationError("malformed wrapped blob") from exc
+    try:
+        return AESGCMSIV(master_key).decrypt(nonce, sealed, aad)
+    except InvalidTag as exc:
+        raise CryptoVerificationError("AEAD verification failed") from exc
