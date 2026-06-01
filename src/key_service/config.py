@@ -18,12 +18,27 @@ class Settings(BaseSettings):
 
     # --- M2 grant verification (unwrap) ---
     issuer_keys: dict[str, str] = {}            # iss -> base64 Ed25519 PUBLIC key
-    service_token: str | None = None            # transport-auth STUB (placeholder
-                                                 # for mTLS, TASK-0011). When None,
-                                                 # transport auth is not enforced.
+    service_token: str | None = None            # transport-auth service token
+                                                 # (ADR-0005 v1). Prefer
+                                                 # service_token_file in prod.
+    service_token_file: str | None = None        # path to a file holding the token
+                                                 # (preferred: keeps it out of env/
+                                                 # argv). Takes precedence over
+                                                 # service_token when set.
     allowed_purposes: set[str] = {"download", "analysis"}
     clock_skew_seconds: int = Field(default=5, ge=0)
     max_grant_ttl_seconds: int = Field(default=120, ge=1)
+
+    def resolved_service_token(self) -> str | None:
+        """The active transport service token: the contents of `service_token_file`
+        (preferred) if set, else `service_token`. Trailing whitespace/newline is
+        stripped; an all-whitespace file resolves to None. Returns None when neither
+        is set (transport auth not enforced). Raises OSError if the file is set but
+        unreadable (fail-loud — never silently fall back)."""
+        if self.service_token_file is not None:
+            with open(self.service_token_file, encoding="utf-8") as fh:
+                return fh.read().strip() or None
+        return self.service_token
 
     @field_validator("environment")
     @classmethod
