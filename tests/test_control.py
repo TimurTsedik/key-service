@@ -8,6 +8,7 @@ import pytest
 
 from key_service.admin.control import (
     ControlError,
+    _handle_command,
     perform_lock,
     perform_unlock,
     serve_control_socket,
@@ -61,7 +62,7 @@ def test_perform_lock_drops_key(tmp_path):
     perform_unlock(st, "pw")
     perform_lock(st)
     assert st.master_key is None
-    assert st.lock_manager.state is LockState.EMERGENCY_LOCKED
+    assert st.lock_manager.state is LockState.LOCKED
 
 
 def test_unlock_audited(tmp_path):
@@ -134,7 +135,7 @@ def test_lock_stays_locked_even_if_audit_fails(tmp_path):
     with pytest.raises(ControlError):
         perform_lock(st)
     assert st.master_key is None
-    assert st.lock_manager.state is LockState.EMERGENCY_LOCKED
+    assert st.lock_manager.state is LockState.LOCKED
 
 
 def test_socket_survives_malformed_payload(tmp_path):
@@ -193,3 +194,34 @@ def test_socket_wrong_passphrase_returns_safe_reason(tmp_path):
     finally:
         stop.set()
         t.join(timeout=2)
+
+
+def test_perform_emergency_lock_sets_emergency_state(tmp_path):
+    mk = str(tmp_path / "mk.json")
+    create_master_key_file(mk, passphrase="pw", active_key_version=1)
+    st = FakeState(mk, _audit(tmp_path))
+    perform_unlock(st, "pw")
+    perform_lock(st, emergency=True)
+    assert st.master_key is None
+    assert st.lock_manager.state is LockState.EMERGENCY_LOCKED
+
+
+def test_graceful_lock_sets_locked_state(tmp_path):
+    mk = str(tmp_path / "mk.json")
+    create_master_key_file(mk, passphrase="pw", active_key_version=1)
+    st = FakeState(mk, _audit(tmp_path))
+    perform_unlock(st, "pw")
+    perform_lock(st)  # graceful (default)
+    assert st.master_key is None
+    assert st.lock_manager.state is LockState.LOCKED
+
+
+def test_socket_emergency_lock_command(tmp_path):
+    mk = str(tmp_path / "mk.json")
+    create_master_key_file(mk, passphrase="pw", active_key_version=1)
+    st = FakeState(mk, _audit(tmp_path))
+    perform_unlock(st, "pw")
+    resp = _handle_command(st, '{"cmd": "emergency-lock"}')
+    assert resp["ok"] is True
+    assert st.lock_manager.state is LockState.EMERGENCY_LOCKED
+    assert st.master_key is None

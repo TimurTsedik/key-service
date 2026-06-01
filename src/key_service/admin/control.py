@@ -46,20 +46,26 @@ def perform_unlock(app_state: Any, passphrase: str) -> None:
     app_state.lock_manager.unlock(changed_by="admin", reason="manual unlock")
 
 
-def perform_lock(app_state: Any) -> None:
-    """Drop the master key (best-effort) and emergency-lock the service.
+def perform_lock(app_state: Any, *, emergency: bool = False) -> None:
+    """Drop the master key (best-effort) and lock the service.
 
-    Lock mutates first (fail-safe direction: dropping the key can never be
-    harmful even if the audit write then fails), then audits. An audit failure
-    is surfaced as ControlError but the service is already safely locked.
+    `emergency=False` is a graceful lock (`locked`); `emergency=True` is a panic
+    lock (`emergency_locked`, "denied until operator intervention"). Both drop the
+    key. Lock mutates first (fail-safe: dropping the key can never be harmful even
+    if the audit write then fails), then audits. An audit failure is surfaced as
+    ControlError but the service is already safely locked.
     """
     app_state.master_key = None
     app_state.active_key_version = None  # don't keep reporting a version after lock
-    app_state.lock_manager.lock(changed_by="admin", reason="manual lock",
-                                emergency=True)
+    app_state.lock_manager.lock(
+        changed_by="admin",
+        reason="emergency lock" if emergency else "manual lock",
+        emergency=emergency,
+    )
     try:
         app_state.audit_store.append(AuditEvent(
-            timestamp=_now(), operation="lock", decision="allow", reason_code=None,
+            timestamp=_now(), operation="lock", decision="allow",
+            reason_code="emergency" if emergency else None,
             request_id=None, document_id=None, key_version=None,
             grant_jti=None, grant_issuer=None, backend_identity="admin",
         ))
@@ -128,6 +134,13 @@ def _handle_command(app_state: Any, line: str) -> dict[str, object]:
             perform_lock(app_state)
         except ControlError:
             # service is already locked; report the audit problem
+            return {"ok": False, "reason": "unavailable",
+                    "lock_state": app_state.lock_manager.state.value}
+        return {"ok": True, "lock_state": app_state.lock_manager.state.value}
+    if cmd == "emergency-lock":
+        try:
+            perform_lock(app_state, emergency=True)
+        except ControlError:
             return {"ok": False, "reason": "unavailable",
                     "lock_state": app_state.lock_manager.state.value}
         return {"ok": True, "lock_state": app_state.lock_manager.state.value}

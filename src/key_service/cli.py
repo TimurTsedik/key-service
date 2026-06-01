@@ -52,8 +52,15 @@ def unlock(control_socket: str = typer.Option(..., help="Path to the control soc
 
 @cli.command()
 def lock(control_socket: str = typer.Option(..., help="Path to the control socket")) -> None:
-    """Emergency-lock a running key-service over its private control socket."""
+    """Gracefully lock a running key-service (drops the master key → locked)."""
     resp = _send_control(control_socket, {"cmd": "lock"})
+    typer.echo(f"lock_state: {resp['lock_state']}")
+
+
+@cli.command(name="emergency-lock")
+def emergency_lock(control_socket: str = typer.Option(..., help="Path to the control socket")) -> None:
+    """Emergency-lock immediately (drops the master key → emergency_locked)."""
+    resp = _send_control(control_socket, {"cmd": "emergency-lock"})
     typer.echo(f"lock_state: {resp['lock_state']}")
 
 
