@@ -8,7 +8,7 @@ class ReasonCode(str, Enum):
     UNAVAILABLE = "unavailable"
     DENIED = "denied"
     RATE_LIMITED = "rate_limited"
-    UNSUPPORTED_KEY_VERSION = "unsupported_key_version"
+    UNSUPPORTED_KEY_VERSION = "unsupported_key_version"  # reserved; /unwrap uses context_mismatch (C3)
     MALFORMED_METADATA = "malformed_metadata"
     UNKNOWN_PURPOSE = "unknown_purpose"
     BACKEND_AUTH_FAILED = "backend_auth_failed"
