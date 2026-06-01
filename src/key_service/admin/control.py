@@ -41,7 +41,7 @@ def perform_unlock(app_state: Any, passphrase: str) -> None:
         ))
     except AuditWriteError as exc:
         raise ControlError("unlock not auditable") from exc
-    app_state.master_key = mk.key_material
+    app_state.master_keys = mk.keys
     app_state.active_key_version = mk.active_key_version
     app_state.lock_manager.unlock(changed_by="admin", reason="manual unlock")
 
@@ -55,7 +55,7 @@ def perform_lock(app_state: Any, *, emergency: bool = False) -> None:
     if the audit write then fails), then audits. An audit failure is surfaced as
     ControlError but the service is already safely locked.
     """
-    app_state.master_key = None
+    app_state.master_keys = {}
     app_state.active_key_version = None  # don't keep reporting a version after lock
     app_state.lock_manager.lock(
         changed_by="admin",

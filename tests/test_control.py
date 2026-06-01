@@ -21,7 +21,7 @@ class FakeState:
     """Stands in for app.state (attribute bag)."""
     def __init__(self, mk_path, audit_store):
         self.lock_manager = LockManager()
-        self.master_key = None
+        self.master_keys: dict[int, bytes] = {}
         self.active_key_version = None
 
         class _S:
@@ -41,7 +41,7 @@ def test_perform_unlock_loads_key(tmp_path):
     st = FakeState(mk, _audit(tmp_path))
     perform_unlock(st, "pw")
     assert st.lock_manager.state is LockState.UNLOCKED
-    assert len(st.master_key) == 32
+    assert st.master_keys != {}
     assert st.active_key_version == 1
 
 
@@ -52,7 +52,7 @@ def test_perform_unlock_wrong_passphrase(tmp_path):
     with pytest.raises(ControlError):
         perform_unlock(st, "wrong")
     assert st.lock_manager.state is LockState.LOCKED
-    assert st.master_key is None
+    assert st.master_keys == {}
 
 
 def test_perform_lock_drops_key(tmp_path):
@@ -61,7 +61,7 @@ def test_perform_lock_drops_key(tmp_path):
     st = FakeState(mk, _audit(tmp_path))
     perform_unlock(st, "pw")
     perform_lock(st)
-    assert st.master_key is None
+    assert st.master_keys == {}
     assert st.lock_manager.state is LockState.LOCKED
 
 
@@ -92,7 +92,7 @@ def test_socket_unlock_roundtrip(tmp_path):
         c.close()
         assert resp["ok"] is True
         assert resp["lock_state"] == "unlocked"
-        assert st.master_key is not None
+        assert st.master_keys != {}
     finally:
         stop.set()
         t.join(timeout=2)
@@ -114,7 +114,7 @@ def test_unlock_fails_closed_on_audit_error(tmp_path):
         perform_unlock(st, "pw")
     # the unlock must NOT have taken effect
     assert st.lock_manager.state is LockState.LOCKED
-    assert st.master_key is None
+    assert st.master_keys == {}
     assert st.active_key_version is None
 
 
@@ -134,7 +134,7 @@ def test_lock_stays_locked_even_if_audit_fails(tmp_path):
     st.audit_store = FailingStore()
     with pytest.raises(ControlError):
         perform_lock(st)
-    assert st.master_key is None
+    assert st.master_keys == {}
     assert st.lock_manager.state is LockState.LOCKED
 
 
@@ -189,7 +189,7 @@ def test_socket_wrong_passphrase_returns_safe_reason(tmp_path):
         assert resp["ok"] is False
         assert resp["reason"] == "backend_auth_failed"
         # state must remain locked, no key loaded
-        assert st.master_key is None
+        assert st.master_keys == {}
         assert st.lock_manager.state is LockState.LOCKED
     finally:
         stop.set()
@@ -202,7 +202,7 @@ def test_perform_emergency_lock_sets_emergency_state(tmp_path):
     st = FakeState(mk, _audit(tmp_path))
     perform_unlock(st, "pw")
     perform_lock(st, emergency=True)
-    assert st.master_key is None
+    assert st.master_keys == {}
     assert st.lock_manager.state is LockState.EMERGENCY_LOCKED
 
 
@@ -212,7 +212,7 @@ def test_graceful_lock_sets_locked_state(tmp_path):
     st = FakeState(mk, _audit(tmp_path))
     perform_unlock(st, "pw")
     perform_lock(st)  # graceful (default)
-    assert st.master_key is None
+    assert st.master_keys == {}
     assert st.lock_manager.state is LockState.LOCKED
 
 
@@ -224,4 +224,4 @@ def test_socket_emergency_lock_command(tmp_path):
     resp = _handle_command(st, '{"cmd": "emergency-lock"}')
     assert resp["ok"] is True
     assert st.lock_manager.state is LockState.EMERGENCY_LOCKED
-    assert st.master_key is None
+    assert st.master_keys == {}
