@@ -9,4 +9,4 @@ Policy-aware envelope-encryption key service. See the knowledge base in
     pytest
 
 ## Run
-    uvicorn key_service.api.app:app --reload
+    python -m key_service

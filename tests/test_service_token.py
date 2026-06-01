@@ -1,6 +1,9 @@
-import pytest
+import logging
 
-from key_service.api.app import verify_runtime
+import pytest
+from fastapi.testclient import TestClient
+
+from key_service.api.app import create_app, verify_runtime
 from key_service.config import Settings
 
 
@@ -41,7 +44,6 @@ def test_missing_token_file_raises(tmp_path):
 
 
 def test_verify_runtime_warns_but_allows_when_disabled_in_dev(caplog):
-    import logging
     with caplog.at_level(logging.WARNING):
         verify_runtime(Settings(environment="dev"))  # no token -> warn, no raise
     assert any("transport auth DISABLED" in r.message for r in caplog.records)
@@ -64,3 +66,22 @@ def test_verify_runtime_allows_prod_with_strong_token():
 def test_verify_runtime_rejects_too_short_token():
     with pytest.raises(RuntimeError, match="too short"):
         verify_runtime(Settings(environment="dev", service_token="short"))
+
+
+def test_serving_app_runs_guard_and_refuses_prod_without_token():
+    app = create_app(Settings(environment="prod"))  # no token
+    with pytest.raises(RuntimeError, match="transport auth required"):
+        with TestClient(app):  # entering triggers lifespan startup -> guard runs
+            pass
+
+
+def test_serving_app_starts_in_prod_with_strong_token():
+    app = create_app(Settings(environment="prod", service_token="a" * 16))
+    with TestClient(app):  # should start cleanly (guard passes)
+        pass
+
+
+def test_serving_app_starts_in_dev_without_token():
+    app = create_app(Settings(environment="dev"))  # warns, does not raise
+    with TestClient(app):
+        pass

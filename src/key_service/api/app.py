@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
@@ -20,7 +22,17 @@ _TRANSPORT_REQUIRED_ENVS = {"staging", "prod"}
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
-    app = FastAPI(title="key-service", docs_url=None, redoc_url=None)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        # Runs on every real serving path (uvicorn, `uvicorn app:app`, any ASGI
+        # server) — NOT on a plain TestClient(app) without `with`. Ensures the
+        # transport-auth / runtime guard cannot be bypassed by importing the
+        # module-level `app` directly (SR-0003 C1).
+        verify_runtime(settings)
+        yield
+
+    app = FastAPI(title="key-service", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.settings = settings
     app.state.lock_manager = LockManager()
     app.state.active_key_version = None
