@@ -38,8 +38,8 @@ Explicitly **out of model** (NOT defended here — do not pretend otherwise):
 - **The audit log is never a protection.** It is a local, append-only operational/
   forensic record. Documents are protected by crypto + Level 2, never by audit.
 
-The service has passed four security gates: `SR-0001` (design), `SR-0002` (M0-M1),
-`SR-0003` (unwrap engine), `SR-0004` (full-system). See
+The service has passed five security gates: `SR-0001` (design), `SR-0002` (M0-M1),
+`SR-0003` (unwrap engine), `SR-0004` (full-system), `SR-0005` (deployment/ops). See
 `../key-service-obsidian/09_Reviews/Security_Reviews/`.
 
 ---
@@ -213,14 +213,37 @@ under their retained version. `rotate` rewraps *file keys*, never document bytes
 
 ---
 
+## Deployment & CI/CD
+
+Ships as a **code-only** container image on GHCR
+(`ghcr.io/timurtsedik/key-service`). State (encrypted master key, audit DB, socket)
+lives only in a server-side `/data` volume; no secret or key material is ever in the
+image or CI. Full runbook: [`DEPLOY.md`](DEPLOY.md).
+
+- **CI** (`.github/workflows/ci.yml`) — ruff + mypy + pytest on Python 3.12 & 3.13,
+  plus an assert that AES-256-GCM-SIV is available.
+- **Security** (`security.yml`) — gitleaks, pip-audit, CodeQL; on PR/push and weekly.
+- **Release** (`release.yml`) — on a `v*` tag: gate → build → push to GHCR, then
+  **cosign keyless sign** + **build-provenance attestation**. All Actions are pinned to
+  commit SHAs (Dependabot maintains them); no repo secrets are needed.
+- **Runtime hardening** (compose): pin the image to an immutable **digest** (verify the
+  cosign signature first), run `read_only` + `cap_drop: [ALL]` + `no-new-privileges` as
+  a **non-root** user, and keep the port **unpublished** (internal Docker network only).
+- **A deploy never auto-unlocks.** The process starts **locked**; the operator unlocks
+  it over the control socket. Run a **single instance** (SR-0003 C2).
+
 ## Status
 
-Built and security-gated (single-owner, single-process model):
+Built and security-gated (single-owner, single-process model). Current release: **0.1.3**.
 
 - ✅ M0 skeleton · M1 master-key file + wrap + audit + CLI unlock/lock
 - ✅ M2 unwrap engine (10 checks) · backend transport auth (service-token v1)
 - ✅ rate limits · emergency-lock + auto-lock · key versioning & rotation
 - ✅ Level-2 inner half (server side) · optional scrubbed Sentry
+- ✅ CI/CD + Docker deploy: signed GHCR image, hardened compose, gated `SR-0005`
+  (see [Deployment & CI/CD](#deployment--cicd) and [`DEPLOY.md`](DEPLOY.md))
+- ✅ validated live against a deployed instance (full smoke + abuse run, incl.
+  rate-limit + emergency auto-lock + rotation)
 
 Deferred / out of this repo:
 
@@ -244,6 +267,6 @@ mypy src               # strict type check
 ## Canonical design
 
 The authoritative design — ADRs, threat model, domain model, policy/crypto/rate-limit
-models, acceptance + security-test matrices, and the SR-0001…SR-0004 security
+models, acceptance + security-test matrices, and the SR-0001…SR-0005 security
 reviews — lives in the Obsidian knowledge base at `../key-service-obsidian/`. Start at
 `00_System/00_Home.md`.
