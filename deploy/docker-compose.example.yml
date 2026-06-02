@@ -1,0 +1,29 @@
+services:
+  key-service:
+    image: ghcr.io/timurtsedik/key-service:latest   # pin to a version tag in prod
+    restart: unless-stopped
+    environment:
+      KEYSVC_ENVIRONMENT: prod
+      KEYSVC_SERVICE_TOKEN_FILE: /run/secrets/keysvc_service_token
+      KEYSVC_ISSUER_KEYS: '{"backend-1":"<base64-ed25519-public-key>"}'
+      # KEYSVC_SENTRY_DSN: <optional>
+    volumes:
+      - keysvc-data:/data                            # master_key.json, audit.db, socket
+    secrets:
+      - keysvc_service_token
+    networks: [internal]
+    expose: ["8081"]        # NOT "ports:" — reachable only on the internal network
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8081/health').status==200 else 1)"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+  # your backend joins network "internal" and calls http://key-service:8081
+volumes:
+  keysvc-data:
+secrets:
+  keysvc_service_token:
+    file: ./keysvc_service_token   # created on the server, NOT in git
+networks:
+  internal:
