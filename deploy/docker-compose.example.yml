@@ -4,8 +4,9 @@ services:
     #   docker buildx imagetools inspect ghcr.io/timurtsedik/key-service:0.1.0
     # and optionally verify the cosign signature before trusting it (SR-0005 #4):
     #   cosign verify ghcr.io/timurtsedik/key-service@sha256:... \
-    #     --certificate-identity-regexp 'https://github.com/timurtsedik/key-service/.*' \
+    #     --certificate-identity-regexp 'https://github.com/TimurTsedik/key-service/.*' \
     #     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+    #   (image path is lowercase for GHCR; cert identity keeps original case TimurTsedik)
     image: ghcr.io/timurtsedik/key-service:0.1.0   # better: @sha256:<digest>
     restart: unless-stopped
     # Container hardening (SR-0005 #5): non-root is set in the image; these add

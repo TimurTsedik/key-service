@@ -41,8 +41,10 @@ material is ever baked into the image or held in CI.
    docker buildx imagetools inspect ghcr.io/timurtsedik/key-service:0.1.0
    # verify the cosign signature (keyless) — identity must be this repo's workflow
    cosign verify ghcr.io/timurtsedik/key-service@sha256:<digest> \
-     --certificate-identity-regexp 'https://github.com/timurtsedik/key-service/.*' \
+     --certificate-identity-regexp 'https://github.com/TimurTsedik/key-service/.*' \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com
+   # NOTE: the image path is lowercase (GHCR requirement) but the certificate identity
+   # keeps the repo's original case (TimurTsedik) — cosign matches it case-sensitively.
    ```
    Then set `image: ghcr.io/timurtsedik/key-service@sha256:<digest>` in the compose.
 
