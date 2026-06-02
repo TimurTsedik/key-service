@@ -20,6 +20,10 @@ material is ever baked into the image or held in CI.
   ```bash
   mkdir -p secrets && openssl rand -hex 32 > secrets/keysvc_service_token
   chmod 600 secrets/keysvc_service_token
+  # the container runs as non-root uid 10001; Compose bind-mounts the secret preserving
+  # the host file's owner/mode, so it MUST be readable by that uid or the service
+  # crash-loops with PermissionError on /run/secrets/keysvc_service_token:
+  chown 10001:10001 secrets/keysvc_service_token
   ```
 - `KEYSVC_ISSUER_KEYS` filled with the backend's `iss → base64 Ed25519 public key`.
 - A **single instance only** (SR-0003 C2): the replay cache and rate-limit counters
