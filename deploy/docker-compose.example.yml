@@ -7,7 +7,7 @@ services:
     #     --certificate-identity-regexp 'https://github.com/TimurTsedik/key-service/.*' \
     #     --certificate-oidc-issuer https://token.actions.githubusercontent.com
     #   (image path is lowercase for GHCR; cert identity keeps original case TimurTsedik)
-    image: ghcr.io/timurtsedik/key-service:0.1.0   # better: @sha256:<digest>
+    image: ghcr.io/timurtsedik/key-service:0.1.3   # better: @sha256:<digest>
     restart: unless-stopped
     # Container hardening (SR-0005 #5): non-root is set in the image; these add
     # defense-in-depth. /data stays writable (named volume); everything else is RO.
