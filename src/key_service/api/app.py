@@ -8,6 +8,7 @@ from fastapi import FastAPI
 
 from key_service.api import health, unwrap, wrap
 from key_service.audit.store import AuditStore
+from key_service.canary import CanarySet
 from key_service.config import Settings
 from key_service.crypto_core import gcm_siv_available
 from key_service.grants.registry import IssuerRegistry
@@ -53,6 +54,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         per_purpose=settings.rate_limit_per_purpose,
         emergency_threshold=settings.emergency_global_threshold,
     )
+    app.state.canary = CanarySet.from_settings(settings)
     app.include_router(health.router)
     app.include_router(wrap.router)
     app.include_router(unwrap.router)

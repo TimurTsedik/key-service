@@ -81,5 +81,29 @@ def emergency_lock(control_socket: str = typer.Option(..., help="Path to the con
     typer.echo(f"lock_state: {resp['lock_state']}")
 
 
+@cli.command(name="canary-hash")
+def canary_hash(
+    user: str = typer.Option("", help="Canary user_id to hash"),
+    document: str = typer.Option("", help="Canary document_id to hash"),
+) -> None:
+    """Print the keyed-hash digest of a canary id (ADR-0013), to paste into
+    KEYSVC_CANARY_USER_HASHES / KEYSVC_CANARY_DOCUMENT_HASHES. Uses the same
+    KEYSVC_CANARY_HMAC_KEY[_FILE] the service uses, so digests match."""
+    from key_service.canary import canary_digest
+    from key_service.config import Settings
+
+    key = Settings().resolved_canary_hmac_key()
+    if key is None:
+        typer.echo("set KEYSVC_CANARY_HMAC_KEY or KEYSVC_CANARY_HMAC_KEY_FILE first")
+        raise typer.Exit(code=1)
+    if not user and not document:
+        typer.echo("provide --user and/or --document")
+        raise typer.Exit(code=1)
+    if user:
+        typer.echo(f"user     {user} -> {canary_digest(key, user)}")
+    if document:
+        typer.echo(f"document {document} -> {canary_digest(key, document)}")
+
+
 if __name__ == "__main__":
     cli()

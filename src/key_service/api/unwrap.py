@@ -146,6 +146,30 @@ def unwrap(req: UnwrapRequest, request: Request) -> object:
         return _deny(app, ReasonCode.CONTEXT_MISMATCH, req.request_id,
                      document_id=cc.document_id, **audit_ids)
 
+    # check 7.5: honeytoken canary tripwire (ADR-0013). Runs only for a validly
+    # signed, fresh, purpose-OK, document-consistent grant — so a trip is a genuine
+    # alarm (compromised/buggy backend or replay of a canary grant), never attacker
+    # noise, and can't force a lock from unauthenticated input. The canary set is a
+    # SECRET held here (keyed-hash), not a flag in the grant. Response is STEALTHY:
+    # the caller gets an ordinary deny, never a "canary" reason.
+    canary_hit = app.state.canary.hits(user_id=claims.user_id, document_id=cc.document_id)
+    if canary_hit:
+        alarm("canary_tripped", field=canary_hit, iss=claims.iss, key_version=cc.key_version)
+        try:
+            app.state.audit_store.append(AuditEvent(
+                timestamp=datetime.now(timezone.utc).isoformat(),
+                operation="canary_trip", decision="deny", reason_code="canary",
+                request_id=req.request_id, document_id=cc.document_id,
+                key_version=cc.key_version, grant_jti=claims.jti,
+                grant_issuer=claims.iss, backend_identity=backend_identity))
+        except AuditWriteError:
+            pass
+        if s.canary_autolock_enabled:
+            _auto_emergency_lock(app, req.request_id)
+            return _deny(app, ReasonCode.LOCKED, req.request_id, **audit_ids)
+        return _deny(app, ReasonCode.CONTEXT_MISMATCH, req.request_id,
+                     document_id=cc.document_id, **audit_ids)
+
     # check 8: rate limits — counted off the VERIFIED grant claims. Process-local
     # fixed-window buckets; under backend compromise only global/per-iss bite
     # (Rate_Limiting_Model, SR-0001 Finding 8). Multi-process needs a shared store

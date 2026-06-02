@@ -39,8 +39,28 @@ class Settings(BaseSettings):
     emergency_global_threshold: int = Field(default=5000, ge=1)
     emergency_autolock_enabled: bool = True
 
+    # --- honeytoken canary tripwire (ADR-0013) ---
+    # Secret set held by key-service (NOT supplied by the backend). Stored as keyed
+    # HMAC-SHA256 hex digests so a leaked list can't be brute-forced from low-entropy
+    # ids. Empty/keyless => tripwire disabled.
+    canary_hmac_key: str | None = None           # HMAC key; prefer the file form in prod
+    canary_hmac_key_file: str | None = None       # path to a file holding the HMAC key
+    canary_user_hashes: set[str] = set()          # HMAC hex digests of canary user_ids
+    canary_document_hashes: set[str] = set()      # HMAC hex digests of canary document_ids
+    canary_autolock_enabled: bool = True          # trip => emergency-lock (else alarm only)
+
     # --- observability ---
     sentry_dsn: str | None = None                # KEYSVC_SENTRY_DSN; None = disabled
+
+    def resolved_canary_hmac_key(self) -> bytes | None:
+        """The HMAC key for the canary tripwire: contents of `canary_hmac_key_file`
+        (preferred) if set, else `canary_hmac_key`, stripped, as UTF-8 bytes. Returns
+        None when neither is set (tripwire disabled). Raises OSError if the file is set
+        but unreadable (fail-loud)."""
+        if self.canary_hmac_key_file is not None:
+            with open(self.canary_hmac_key_file, encoding="utf-8") as fh:
+                return (fh.read().strip() or "").encode("utf-8") or None
+        return self.canary_hmac_key.encode("utf-8") if self.canary_hmac_key else None
 
     def resolved_service_token(self) -> str | None:
         """The active transport service token: the contents of `service_token_file`
