@@ -1,9 +1,25 @@
 services:
   key-service:
-    image: ghcr.io/timurtsedik/key-service:latest   # pin to a version tag in prod
+    # Pin to an immutable digest in prod (SR-0005 #3). Get it after a release with:
+    #   docker buildx imagetools inspect ghcr.io/timurtsedik/key-service:0.1.0
+    # and optionally verify the cosign signature before trusting it (SR-0005 #4):
+    #   cosign verify ghcr.io/timurtsedik/key-service@sha256:... \
+    #     --certificate-identity-regexp 'https://github.com/timurtsedik/key-service/.*' \
+    #     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+    image: ghcr.io/timurtsedik/key-service:0.1.0   # better: @sha256:<digest>
     restart: unless-stopped
+    # Container hardening (SR-0005 #5): non-root is set in the image; these add
+    # defense-in-depth. /data stays writable (named volume); everything else is RO.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
     environment:
       KEYSVC_ENVIRONMENT: prod
+      KEYSVC_BIND_HOST: "0.0.0.0"   # safe ONLY because the port is not published (see expose)
       KEYSVC_SERVICE_TOKEN_FILE: /run/secrets/keysvc_service_token
       KEYSVC_ISSUER_KEYS: '{"backend-1":"<base64-ed25519-public-key>"}'
       # KEYSVC_SENTRY_DSN: <optional>
@@ -24,6 +40,6 @@ volumes:
   keysvc-data:
 secrets:
   keysvc_service_token:
-    file: ./keysvc_service_token   # created on the server, NOT in git
+    file: ./secrets/keysvc_service_token   # created on the server, owned by uid 10001, NOT in git
 networks:
   internal:

@@ -33,12 +33,27 @@ material is ever baked into the image or held in CI.
 
 ## Runbook
 
+0. **Pin & verify the image (SR-0005 #3/#4).** Don't deploy a floating `:latest` —
+   pin `docker-compose.yml` to an immutable digest, and verify it was built by this
+   repo's signed release workflow before trusting it:
+   ```bash
+   # resolve the digest for the release tag
+   docker buildx imagetools inspect ghcr.io/timurtsedik/key-service:0.1.0
+   # verify the cosign signature (keyless) — identity must be this repo's workflow
+   cosign verify ghcr.io/timurtsedik/key-service@sha256:<digest> \
+     --certificate-identity-regexp 'https://github.com/timurtsedik/key-service/.*' \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+   ```
+   Then set `image: ghcr.io/timurtsedik/key-service@sha256:<digest>` in the compose.
+
 1. **Pull & start** (or upgrade to a new image):
    ```bash
    docker compose pull && docker compose up -d
    ```
    The container starts LOCKED. State in the `keysvc-data` volume is preserved across
-   upgrades — the image change never touches it.
+   upgrades — the image change never touches it. The compose runs the container
+   `read_only` with `cap_drop: [ALL]` and `no-new-privileges` (SR-0005 #5); only the
+   `/data` volume and a `/tmp` tmpfs are writable.
 
 2. **One-time per server — create the master-key file** inside the volume (prompts for
    a passphrase; the encrypted file lands in `keysvc-data`):
