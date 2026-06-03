@@ -121,6 +121,11 @@ rejected). Secrets should come from a file or the environment, never source.
 | `KEYSVC_EMERGENCY_GLOBAL_THRESHOLD` | `5000` | Per-window volume that auto-emergency-locks the service. |
 | `KEYSVC_EMERGENCY_AUTOLOCK_ENABLED` | `true` | Toggle the auto-lock fail-safe. |
 | `KEYSVC_SENTRY_DSN` | _unset_ | Enables Sentry (scrubbed). Off when unset. |
+| `KEYSVC_CANARY_HMAC_KEY_FILE` | _unset_ | Path to the secret HMAC key for the honeytoken tripwire (ADR-0013). Prefer the file form. |
+| `KEYSVC_CANARY_HMAC_KEY` | _unset_ | HMAC key inline (env). The file form wins when both are set. |
+| `KEYSVC_CANARY_USER_HASHES` | `[]` | JSON array of HMAC digests of canary `user_id`s. |
+| `KEYSVC_CANARY_DOCUMENT_HASHES` | `[]` | JSON array of HMAC digests of canary `document_id`s. |
+| `KEYSVC_CANARY_AUTOLOCK_ENABLED` | `true` | On a canary hit, emergency-lock (else alarm only). |
 
 ---
 
@@ -161,6 +166,10 @@ Returns the plaintext FileKey only after the **10 ordered checks** pass:
 · 6. purpose allowlisted · 7. `grant.document_id == request.document_id`
 · 8. rate limits (+ emergency auto-lock) · 9. key version retained
 · 10. CryptoContext AAD matches the blob (AEAD decrypt).
+
+When the honeytoken tripwire is enabled (ADR-0013), a check runs between 7 and 8: a
+hit on a decoy `user_id`/`document_id` denies stealthily (same codes as below) and
+emergency-locks. It deliberately surfaces **no** distinct reason code.
 
 Deny-by-default; every denial returns only `{ request_id, reason }` with a safe,
 non-revealing reason code — never leaking whether another user/document/version
@@ -205,6 +214,10 @@ under their retained version. `rotate` rewraps *file keys*, never document bytes
   a compromised service token can't mint grants (the service holds only public keys).
 - **Rate limits + emergency auto-lock** are the mechanical first line against a
   flood; the alarm to a human (Sentry) is secondary and forensic, not protection.
+- **Honeytoken tripwire** (ADR-0013, opt-in): a secret keyed-hash set of decoy
+  `user_id`/`document_id` held only by the service. Any validly-signed unwrap touching
+  a decoy → stealthy deny + alarm + (default) emergency-lock. Recognized independently
+  of the backend; the grant carries no canary flag. See `examples/canary_seeder.py`.
 - **Audit** is local, append-only, fail-closed on unlock (no unlock without a record),
   and never holds secrets.
 - **Sentry** (optional) sends scrubbed events only: PII off, request bodies never
@@ -234,7 +247,7 @@ image or CI. Full runbook: [`DEPLOY.md`](DEPLOY.md).
 
 ## Status
 
-Built and security-gated (single-owner, single-process model). Current release: **0.1.3**.
+Built and security-gated (single-owner, single-process model). Current release: **0.1.4**.
 
 - ✅ M0 skeleton · M1 master-key file + wrap + audit + CLI unlock/lock
 - ✅ M2 unwrap engine (10 checks) · backend transport auth (service-token v1)
@@ -244,6 +257,8 @@ Built and security-gated (single-owner, single-process model). Current release: 
   (see [Deployment & CI/CD](#deployment--cicd) and [`DEPLOY.md`](DEPLOY.md))
 - ✅ validated live against a deployed instance (full smoke + abuse run, incl.
   rate-limit + emergency auto-lock + rotation)
+- ✅ honeytoken canary tripwire (ADR-0013) — live-verified end-to-end (trip →
+  emergency-lock → audit → Sentry alarm)
 
 Deferred / out of this repo:
 
